@@ -137,3 +137,33 @@ Not doing:   centered hero, gradient blobs, three feature cards, invented stats
 - Pre-existing lint errors in `store/index.ts` and `store/layoutSlice.ts` were
   fixed so `npm run lint` is clean; the store middleware is now typed with
   Redux's `Middleware` and `validateState` takes `unknown`.
+
+
+## Pane descriptions (follow-up)
+
+- Added an optional `description?: string` to `LeafNode` instead of a second node
+  type, so saved layouts and recovered Unlayout trees stay compatible: old state
+  simply has no descriptions and the UI shows a "+ describe" affordance.
+- Descriptions are trimmed in the store; blank input removes the property
+  entirely. The 200-character cap (`MAX_DESCRIPTION_LENGTH`) is enforced by the
+  textarea (`maxLength`), `toSpec` (slice) and `fromSpec` (slice after trim).
+  `fromSpec` rejects a non-string `description` with a user-facing error.
+- Descriptions travel everywhere the pane identity travels: `toSpec` /
+  `toJsonSpec` include `description` only when set; `fromSpec` restores it;
+  `toPrompt` adds a `REGIONS (what each named pane is for)` list and one
+  guidance line only when at least one pane is described (prompts without
+  descriptions stay byte-identical to before); `toSchemaDoc` documents the
+  field. `toDiagram` and `toRatioTable` stay compact.
+- `rearrangeLeaves` now swaps description along with label and colour;
+  splitting a described pane keeps the description on the kept pane and leaves
+  the new pane undescribed; `moveLeafToSplit` already copies the whole leaf.
+- UI: clicking a pane's description edits it in place; an empty pane shows a
+  "+ describe" affordance on hover/focus (and always on no-hover devices via
+  `.pane-affordance`). Enter saves, Shift+Enter adds a newline, Escape cancels,
+  blur saves. Clicking the description button toggles edit mode.
+- Fixed a keyboard bug this exposed: `onPaneKeyDown` handled ArrowLeft/ArrowRight
+  even when focus was inside a rename input, so arrow keys could rearrange
+  panes mid-edit. It now ignores events whose target is not the pane itself;
+  the inputs also stop propagation.
+- Presets now carry descriptions so the landing-page prompt/JSON tabs show the
+  new capability with real copy. The landing capability list gained a row.

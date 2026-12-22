@@ -15,10 +15,11 @@ https://github.com/user-attachments/assets/c8da0ab6-a0d2-4641-81ba-175b7bbf0998
 - Rearrange panes by dragging one pane onto another (swaps label and color)
 - Delete a pane (parent collapses automatically, root is protected)
 - Reset everything back to a single pane
+- Describe panes: give each pane a name and a short description of what it is for — both travel into the JSON spec and the LLM prompt
 - Real-time code generation:
   - JSX + Tailwind: flex markup with flex ratios
   - HTML + CSS: inline flex styles with proportional flex values
-  - JSON spec and LLM prompt generated from the same tree
+  - JSON spec and LLM prompt generated from the same tree, including pane descriptions (a REGIONS section in the prompt)
 - Copy generated code with one click
 - No account, no server: the tree lives in `localStorage`
 - **Unlayout** (`/unlayout`): drop, paste or choose a screenshot and recover its layout tree deterministically, then edit and export it in the builder
@@ -54,10 +55,10 @@ Known limits:
 
 - State Tree (`store/layoutSlice.ts`): a binary tree of leaf and split nodes.
   - SplitNode: orientation (`row` | `col`) and `sizes: [a, b]` (ratios, clamped 0.1–0.9).
-  - LeafNode: label and colour (visuals only).
+  - LeafNode: label, optional description (max 200 chars; written into the spec and prompt) and colour (visuals only).
 - Actions: split, resize, rearrange, rename, delete, reset, hydrate, `loadTree` (used by Unlayout).
 - Canvas rendering: recursive `SplitView` and `LeafView`; pointer and keyboard resizing, drag-to-swap or split-on-edge.
-- Code output: `components/codeOutput/CodeOutput.tsx` generates JSX + Tailwind and HTML + CSS from the tree; `lib/layoutSpec.ts` serialises the JSON spec, diagram, ratio table and LLM prompt, and parses a spec back (`fromSpec`).
+- Code output: `components/codeOutput/CodeOutput.tsx` generates JSX + Tailwind and HTML + CSS from the tree; `lib/layoutSpec.ts` serialises the JSON spec, diagram, ratio table and LLM prompt (descriptions become `description` in the spec and a `REGIONS` list in the prompt), and parses a spec back (`fromSpec`).
 - Unlayout core: `lib/unlayout.ts` (flat-band projection + guillotine recursion + builder-tree conversion), `lib/unlayoutImage.ts` (validate/decode/downscale to ≤ 640 px), `lib/unlayoutSample.ts` (draws the synthetic sample in canvas), `components/unlayout/*` (dropzone, recovered preview overlay, workbench), `app/unlayout/page.tsx`.
 - Persistence: a store middleware writes the layout state to `localStorage` on every action, so a recovered Unlayout tree is also the saved builder layout.
 
