@@ -27,43 +27,49 @@ const ROWS: Row[] = [
   {
     index: "04",
     name: "Rearrange",
-    detail: "Drag one pane onto another to swap their labels and colours without restructuring the tree.",
+    detail: "Drag one pane onto another to swap their labels, descriptions and colours without restructuring the tree.",
   },
   {
     index: "05",
+    name: "Describe",
+    detail: "Give each pane a short name and a one-line description of what it is for. Both ride into the JSON spec and the LLM prompt, so an agent fills every region with the right content instead of guessing from a label.",
+    tag: "New",
+  },
+  {
+    index: "06",
     name: "Delete",
     detail: "Removing a pane collapses its parent split. The root pane is the layout itself, so it stays.",
   },
   {
-    index: "06",
+    index: "07",
     name: "Export JSX + Tailwind",
     detail: "Flex markup with a flex-[ratio] on every child, written as a component you can drop in.",
   },
   {
-    index: "07",
+    index: "08",
     name: "Export HTML + CSS",
     detail: "Generated class names with proportional flex values, for when Tailwind isn't the target.",
   },
   {
-    index: "08",
+    index: "09",
     name: "JSON spec",
     detail: "The tree itself: small, ordered, and re-importable. Fits in a Slack message or an issue.",
     tag: "New",
   },
   {
-    index: "09",
+    index: "10",
     name: "LLM prompt",
     detail: "The tree plus the rules for reading it, addressed to a coding agent — so it builds what you drew, not what it guessed.",
     tag: "New",
   },
   {
-    index: "10",
+    index: "11",
     name: "Import a spec",
     detail: "Paste any spec back into the canvas and it rebuilds. Malformed input is rejected with the reason, never half-applied.",
     tag: "New",
   },
   {
-    index: "11",
+    index: "12",
     name: "Persistence",
     detail: "The tree is kept in localStorage, so a refresh, a crash or a closed tab doesn't lose the layout.",
   },
@@ -76,7 +82,7 @@ export default function SpecSheet() {
         <SectionHead
           index="/ 01"
           title="What it does"
-          note="Eleven things, in the order you'd reach for them. Everything below runs in the browser."
+          note="Twelve things, in the order you'd reach for them. Everything below runs in the browser."
         />
 
         <ul className="mt-2">
