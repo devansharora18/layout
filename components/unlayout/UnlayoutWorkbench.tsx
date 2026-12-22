@@ -9,6 +9,11 @@ import { MonoLabel } from "@/components/ui/sheet";
 import { recoverLayout, toLayoutTree, type RecoveredLayout } from "@/lib/unlayout";
 import { decodeScreenshot, validateScreenshotFile } from "@/lib/unlayoutImage";
 import { createSampleScreenshot } from "@/lib/unlayoutSample";
+import {
+  applyRecoveredBreakpoint,
+  inferScreenshotBreakpoint,
+  type ScreenshotMatch,
+} from "@/lib/responsive";
 import { loadTree, type NodeModel } from "@/store/layoutSlice";
 import type { AppDispatch } from "@/store";
 import RecoveredPreview from "./RecoveredPreview";
@@ -17,14 +22,16 @@ import UnlayoutDropzone from "./UnlayoutDropzone";
 const STEPS = [
   { label: "Scan", detail: "Every row and column is checked for a flat band that matches the page background." },
   { label: "Cut", detail: "Full-span gutters split the region in two; both children keep their exact pixel ratio." },
-  { label: "Edit", detail: "The tree lands in the builder canvas — drag, describe, override at sm/md/lg, export." },
+  { label: "Edit", detail: "The tree lands at the breakpoint matching the screenshot's size — drag, describe, override sm/md/lg, export." },
 ];
 
 type Phase = "idle" | "analyzing" | "ready";
 
 interface RecoveryResult {
   recovered: RecoveredLayout;
+  /** The tree as captured (screenshot viewport), used for the diagram. */
   tree: NodeModel;
+  detected: ScreenshotMatch;
   previewUrl: string;
   fileName: string;
   sourceWidth: number;
@@ -59,9 +66,18 @@ export default function UnlayoutWorkbench() {
 
         const recovered = recoverLayout(decoded.image);
         const tree = toLayoutTree(recovered);
+        const detected = inferScreenshotBreakpoint(decoded.width, decoded.height);
+        const builderRoot = applyRecoveredBreakpoint(tree.root, detected.breakpoint);
         const nextUrl = URL.createObjectURL(file);
 
-        dispatch(loadTree({ root: tree.root, idSeq: tree.idSeq, splitSeq: tree.splitSeq }));
+        dispatch(
+          loadTree({
+            root: builderRoot,
+            idSeq: tree.idSeq,
+            splitSeq: tree.splitSeq,
+            breakpoint: detected.breakpoint,
+          })
+        );
 
         if (runId !== runIdRef.current) {
           URL.revokeObjectURL(nextUrl);
@@ -76,6 +92,7 @@ export default function UnlayoutWorkbench() {
         setResult({
           recovered,
           tree: tree.root,
+          detected,
           previewUrl: nextUrl,
           fileName: name,
           sourceWidth: decoded.width,
@@ -212,6 +229,7 @@ export default function UnlayoutWorkbench() {
             sourceHeight={result.sourceHeight}
             recovered={result.recovered}
             tree={result.tree}
+            detected={result.detected}
           />
 
           <section aria-labelledby="unlayout-edit-heading" className="flex flex-col gap-6">

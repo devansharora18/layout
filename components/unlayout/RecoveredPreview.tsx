@@ -2,6 +2,7 @@ import Badge from "@/components/ui/Badge";
 import { MonoLabel } from "@/components/ui/sheet";
 import { toDiagram } from "@/lib/layoutSpec";
 import { MAX_PANES, type RecoveredLayout, type RecoveredNode, type RecoveredPane } from "@/lib/unlayout";
+import { formatScreenshotMatch, type ScreenshotMatch } from "@/lib/responsive";
 import type { NodeModel } from "@/store/layoutSlice";
 
 interface RecoveredPreviewProps {
@@ -11,6 +12,7 @@ interface RecoveredPreviewProps {
   sourceHeight: number;
   recovered: RecoveredLayout;
   tree: NodeModel;
+  detected: ScreenshotMatch;
 }
 
 function collectPanes(node: RecoveredNode, out: RecoveredPane[] = []): RecoveredPane[] {
@@ -34,6 +36,7 @@ export default function RecoveredPreview({
   sourceHeight,
   recovered,
   tree,
+  detected,
 }: RecoveredPreviewProps) {
   const panes = collectPanes(recovered.root);
 
@@ -114,6 +117,17 @@ export default function RecoveredPreview({
         </figure>
 
         <div className="flex min-w-0 flex-col gap-4 lg:col-span-5">
+          <p className="border-l-2 border-rule-2 bg-board/60 px-3 py-2 text-sm leading-relaxed text-mute">
+            <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink">
+              Detected viewport
+            </span>
+            <br />
+            {formatScreenshotMatch(detected)}.{" "}
+            {detected.breakpoint === "base"
+              ? "The recovered tree is loaded at base."
+              : `Loaded at ${detected.breakpoint}; Base starts as a stacked fallback — switch tabs to adapt smaller widths.`}
+          </p>
+
           <div className="border border-rule bg-board/60 p-4">
             <div className="flex items-center justify-between gap-3">
               <MonoLabel>Recovered</MonoLabel>
@@ -156,7 +170,7 @@ export default function RecoveredPreview({
 
           <div className="border border-rule bg-board/60">
             <div className="border-b border-rule px-4 py-2.5">
-              <MonoLabel>Tree</MonoLabel>
+              <MonoLabel>Tree · {detected.breakpoint}</MonoLabel>
             </div>
             <pre className="overflow-x-auto p-4 font-mono text-[11px] leading-[1.7] text-mute">
               {toDiagram(tree)}

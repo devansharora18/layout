@@ -13,6 +13,7 @@ import {
   readPersistedLayout,
   selectLeaf as selectLeafAction,
   reset as resetAction,
+  setBreakpoint as setBreakpointAction,
   splitLeafInDirection as splitLeafInDirectionAction,
   setSplitSizes as setSplitSizesAction,
   resetSplit as resetSplitAction,
@@ -69,10 +70,10 @@ export default function Canvas() {
   const dispatch = useDispatch();
   const root = useSelector((s: RootState) => s.layout.root);
   const selectedLeafId = useSelector((s: RootState) => s.layout.selectedLeafId);
+  const breakpoint = useSelector((s: RootState) => s.layout.activeBreakpoint);
 
   // drag state (resize or rearrange)
   const [drag, setDrag] = useState<DragState | null>(null);
-  const [breakpoint, setBreakpoint] = useState<BreakpointId>("base");
 
   // Apply the saved tree after mount. The store deliberately starts from the
   // default so the server output and the first client render agree; reading
@@ -90,10 +91,13 @@ export default function Canvas() {
     dispatch(splitLeafInDirectionAction({ leafId, orientation }));
   }, [dispatch]);
 
-  const changeBreakpoint = useCallback((next: BreakpointId) => {
-    setDrag(null);
-    setBreakpoint(next);
-  }, []);
+  const changeBreakpoint = useCallback(
+    (next: BreakpointId) => {
+      setDrag(null);
+      dispatch(setBreakpointAction(next));
+    },
+    [dispatch]
+  );
 
   const resizeSplit = useCallback(
     (splitId: string, sizes: [number, number]) => {
@@ -130,11 +134,10 @@ export default function Canvas() {
     [dispatch]
   );
 
-  // Reset layout
+  // Reset layout (the reducer also returns the active breakpoint to base)
   const reset = useCallback(() => {
     dispatch(resetAction());
     setDrag(null);
-    setBreakpoint("base");
   }, [dispatch]);
 
   // Handle resizing via the gutters. Pointer events (not mouse) so a finger works
