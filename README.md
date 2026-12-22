@@ -23,7 +23,7 @@ https://github.com/user-attachments/assets/c8da0ab6-a0d2-4641-81ba-175b7bbf0998
   - JSON spec and LLM prompt generated from the same tree, including descriptions (`REGIONS`) and responsive overrides
 - Copy generated code with one click
 - No account, no server: the tree and its overrides live in `localStorage`
-- **Unlayout** (`/unlayout`): drop, paste or choose a screenshot and recover its layout tree deterministically, then edit and export it in the builder
+- **Unlayout** (`/unlayout`): drop, paste or choose a screenshot, recover its layout tree deterministically, detect which screen size it is for (phone / tablet / desktop), and load it at that breakpoint for editing and export
 
 ## Responsive breakpoints
 
@@ -55,7 +55,7 @@ Open `/unlayout`.
 
 1. Drop a PNG, JPEG or WebP screenshot (up to 10 MB), paste one, choose a file, or press **Try the sample**.
 2. Unlayout samples the page background from the image's outer border, then scans rows and columns for flat, full-span bands of that background colour. Each band is a gutter: the region is cut at the gutter centre and both children get their exact pixel ratio. It recurses on both halves (a guillotine partition).
-3. The recovered tree loads into the same editable canvas as `/home` — drag dividers, split panes, describe panes, add breakpoint overrides — and the JSX + Tailwind, HTML + CSS, JSON spec and LLM prompt outputs update live. The recovered tree is also saved as the builder layout.
+3. It estimates the screenshot's viewport from its pixel dimensions and device-pixel-ratio clues (e.g. 1440×900 → desktop · lg, 768×1024 → tablet · md, 390×844 → phone · base). The recovered tree loads into the same editable canvas as `/home` at that breakpoint: a non-base capture keeps its captured directions and ratios at that breakpoint and wider, while Base starts as a stacked fallback (every split becomes a column) so the export is responsive before any edits. Drag dividers, split panes, describe panes, add breakpoint overrides — the JSX + Tailwind, HTML + CSS, JSON spec and LLM prompt outputs update live. The recovered tree is also saved as the builder layout.
 
 The core is pure (`lib/unlayout.ts`): no DOM, no model, no network.
 
@@ -75,14 +75,16 @@ Known limits:
 - Only guillotine layouts recover fully: regions separated by full-span flat gutters. Gradients, textures, overlapping or full-bleed layouts recover fewer panes. The UI reports a single pane or the 16-pane cap when it happens.
 - No OCR or semantic naming yet: panes are `Pane 1` … `Pane N` in reading order.
 - Images are decoded and analysed in the browser tab; nothing is uploaded. Minimum 16 × 16 px.
+- Viewport detection is a best-effort heuristic (aspect ratio, portrait tablet 2×, tall/sideways phone DPR); unusual crops or ultra-wide windows can land in a neighbouring breakpoint. The detected breakpoint is shown in the result — switch tabs to edit any width.
+- Only one screenshot's layout is recovered: the other breakpoints start from the stacked Base fallback, not from a design.
 
 ## How It Works
 
 - State tree (`store/layoutSlice.ts`): a binary tree of leaf and split nodes.
   - `SplitNode`: `orientation` (`row` | `col`), `sizes: [a, b]` (ratios, clamped 0.1–0.9), optional `responsive` overrides (`sm` / `md` / `lg`: `orientation`, `sizes`).
   - `LeafNode`: label, optional description (max 200 chars), optional base `hidden`, responsive visibility overrides, colour (visuals only).
-- Actions: split, resize/reset per breakpoint, flip direction, toggle pane visibility, clear breakpoint overrides, rearrange, rename, describe, delete, reset, hydrate, `loadTree` (used by Unlayout).
-- Responsive helpers (`lib/responsive.ts`): breakpoint metadata and cascade resolution (`effectiveOrientation`, `effectiveSizes`, `isLeafHidden`, `isSubtreeVisible`, override detection).
+- Actions: split, resize/reset per breakpoint, flip direction, toggle pane visibility, clear breakpoint overrides, rearrange, rename, describe, delete, reset, hydrate, `loadTree` (used by Unlayout; can select the detected breakpoint), `setBreakpoint` (active preview tab).
+- Responsive helpers (`lib/responsive.ts`): breakpoint metadata and cascade resolution (`effectiveOrientation`, `effectiveSizes`, `isLeafHidden`, `isSubtreeVisible`, override detection), plus `inferScreenshotBreakpoint` (dimensions → CSS-width bucket + form factor) and `applyRecoveredBreakpoint` (places a recovered capture at its breakpoint with a stacked Base fallback).
 - Canvas rendering: recursive `SplitView` and `LeafView`; pointer and keyboard resizing, drag-to-swap or split-on-edge, flip handle on each divider, `BreakpointBar` with preview tabs and the pane visibility strip.
 - Code output: `lib/codegen.ts` holds pure JSX + Tailwind and HTML + CSS generators (tested against exact output); `components/codeOutput/CodeOutput.tsx` renders them with syntax highlighting and copy. `lib/layoutSpec.ts` serialises the JSON spec, diagram, ratio table and LLM prompt (descriptions → `description` / `REGIONS`; overrides → `responsive` + breakpoint rules), documents the schema (`toSchemaDoc`) and parses specs back (`fromSpec`).
 - Unlayout core: `lib/unlayout.ts` (flat-band projection + guillotine recursion + builder-tree conversion), `lib/unlayoutImage.ts` (validate/decode/downscale to ≤ 640 px), `lib/unlayoutSample.ts` (draws the synthetic sample in canvas), `components/unlayout/*` (dropzone, recovered preview overlay, workbench), `app/unlayout/page.tsx`.

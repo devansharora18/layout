@@ -250,3 +250,58 @@ Not doing:   centered hero, gradient blobs, three feature cards, invented stats
   ways, hide/show cascade, last-visible guard, persistence, HTML tab, preview
   widths 390/1024, mobile overflow, console cleanliness) was driven with
   Playwright from the environment.
+
+
+## Screenshot breakpoint inference (follow-up)
+
+- **Unlayout now places a recovered screenshot at the viewport it was taken
+  at.** `inferScreenshotBreakpoint(width, height)` in `lib/responsive.ts`
+  returns `{ breakpoint, cssWidth, scale, formFactor }` from the original
+  image dimensions; `formatScreenshotMatch` renders the UI line
+  ("Desktop capture · ~1200px → lg").
+- **Heuristic, documented as such:**
+  - Landscape: if aspect ≥ 2 and width ≤ 2900 and height ≤ 1250, treat as a
+    sideways phone at 3× DPR; otherwise treat raw width as CSS px (desktop
+    window / laptop / monitor; 1× and Retina both land ≥ 1024).
+  - Portrait tall (aspect < 0.62): phone; DPR =
+    clamp(round(width / 390), 1, 3); tall phone captures land in base.
+  - Portrait wide (aspect ≥ 0.62): tablet; DPR 2 when raw width > 1024, else 1.
+  - CSS width maps through `breakpointForWidth`: ≥1024 `lg`, ≥768 `md`,
+    ≥640 `sm`, else `base`.
+  - Verified fixture cases in `lib/responsive.test.ts` include 1×/2×/3× phones,
+    phone landscape, 1×/2× iPad portrait, iPad Pro, laptop, ultrawide, and
+    small desktop windows. Misclassification is possible for unusual crops or
+    windows with ambiguous aspect (e.g. a 2560×1080 ultrawide looks like a
+    sideways phone under the ≥2:1 rule); the user can switch tabs afterwards,
+    and a lower-than-real detection still reproduces the capture at larger
+    widths via the cascade.
+- **Placement (`applyRecoveredBreakpoint`):** for a non-base capture, every
+  split's Base orientation becomes `col` (a stacked mobile fallback) while
+  splits recovered as `row` get `responsive[detected] = { orientation: "row" }`.
+  Captured ratios stay in `sizes` (used vertically at Base and horizontally at
+  the capture breakpoint), so the effective layout at the detected breakpoint
+  and wider is exactly the recovered screenshot. For a base capture the
+  recovered tree is loaded untouched. This chooses a useful responsive default
+  over an arbitrary one; the fallback is stated in the result UI.
+- **Active breakpoint moved into the store:** `LayoutState.activeBreakpoint`
+  (default `base`) plus `setBreakpoint`; `loadTree` takes an optional
+  `breakpoint`; `hydrate` restores a saved valid value and defaults old saves
+  to base; `reset` returns to base. `BreakpointBar` now reflects/updates the
+  store through Canvas instead of local state, so reloads keep the tab and
+  Unlayout can select the detected one.
+- **Preview split:** `RecoveredPreview` still draws the tree *as captured*
+  (from `toLayoutTree` before placement) and labels it `Tree · <breakpoint>`,
+  adds a Detected viewport block (capture summary, then "loaded at lg; Base
+  starts as a stacked fallback…"). The Canvas receives the adapted tree from
+  `loadTree`; unmodified splits keep their ids, counts and diagrams.
+- **Tests/verification:** unit tests cover inference table, formatting,
+  placement (base/row/col/nested/cascade, immutability), store active
+  breakpoint (default, switch, reset, loadTree, hydrate with old saves).
+  Playwright on the built app verified desktop 1200×800 → lg (Base has zero
+  vertical separators, lg has vertical separators, JSX has `lg:flex-row`,
+  HTML has `@media (min-width: 1024px)`), phone 390×844 → base, tablet 768×1024
+  → md with stacked fallback, plus the earlier responsive/describe/unlayout
+  suites.
+- **Deliberately not included:** manually re-assigning a recovered tree to a
+  different detected breakpoint in one click, and DPR stripping for ambiguous
+  16:9 landscape phone captures (treated as desktop). Logged in `docs/TODO.md`.

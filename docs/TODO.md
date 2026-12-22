@@ -16,6 +16,9 @@ host-only command. No `RUN ON HOST` commands are pending.
 
 - Per-breakpoint split/delete topology (direction, ratios and visibility are
   the overrides; the tree structure itself stays global).
+- Unlayout: one-click re-assignment of a detected breakpoint (switch tabs and
+  re-override manually if the heuristic misses an unusual capture) and DPR
+  stripping for ambiguous 16:9 landscape phone screenshots.
 - URL / bookmarklet capture (DOM bounding boxes into the same tree).
 - Gradient- and texture-tolerant gutter detection (see `docs/DECISIONS.md`).
 - OCR or semantic pane labels.
