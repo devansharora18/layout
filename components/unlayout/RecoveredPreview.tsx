@@ -141,9 +141,9 @@ export default function RecoveredPreview({
 
           {recovered.panes === 1 ? (
             <p className="border-l-2 border-rule-2 bg-board/60 px-3 py-2 text-sm leading-relaxed text-mute">
-              No full-span background gutters were found, so this came back as one pane.
-              Overlapping or full-bleed layouts often do; a screenshot with clear gaps between
-              sections recovers better.
+              No full-span flat background gutters were found, so this came back as one pane.
+              Gradients, textures, overlapping or full-bleed layouts often do; a screenshot with
+              clear flat gaps between sections recovers better.
             </p>
           ) : null}
 

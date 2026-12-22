@@ -197,8 +197,8 @@ export default function UnlayoutWorkbench() {
             onSample={handleSample}
           />
           <p className="text-xs leading-relaxed text-faint">
-            Works best when sections are separated by flat page background. Dense, overlapping or
-            full-bleed layouts recover fewer panes, and the result says so.
+            Works best when sections sit on a flat page background. Gradients, textures,
+            overlapping or full-bleed layouts recover fewer panes, and the result says so.
           </p>
         </div>
       </section>
