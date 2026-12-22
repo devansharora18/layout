@@ -1,6 +1,7 @@
 import { createSlice, PayloadAction } from "@reduxjs/toolkit";
 import {
   effectiveOrientation,
+  isBreakpointId,
   isLeafHidden,
   leavesInOrder,
   previousBreakpoint,
@@ -52,6 +53,7 @@ export type LayoutState = {
   nextOrientation: Orientation;
   idSeq: number; // for generating sequential leaf labels (Div 1, Div 2, ...)
   splitSeq: number; // independent counter for split node ids
+  activeBreakpoint: BreakpointId;
 };
 
 export function isSplit(n: NodeModel): n is SplitNode {
@@ -112,6 +114,7 @@ function defaultState(): LayoutState {
     nextOrientation: "row",
     idSeq: 2,
     splitSeq: 1,
+    activeBreakpoint: "base",
   };
 }
 
@@ -197,20 +200,32 @@ const layoutSlice = createSlice({
       state.nextOrientation = saved.nextOrientation;
       state.idSeq = saved.idSeq;
       state.splitSeq = saved.splitSeq;
+      state.activeBreakpoint = isBreakpointId(saved.activeBreakpoint)
+        ? saved.activeBreakpoint
+        : "base";
     },
     /** Replaces the whole tree with one recovered elsewhere (Unlayout) and
      *  moves the counters past its nodes so later edits can't collide with
      *  existing ids. */
     loadTree(
       state,
-      action: PayloadAction<{ root: NodeModel; idSeq: number; splitSeq: number }>
+      action: PayloadAction<{
+        root: NodeModel;
+        idSeq: number;
+        splitSeq: number;
+        breakpoint?: BreakpointId;
+      }>
     ) {
-      const { root, idSeq, splitSeq } = action.payload;
+      const { root, idSeq, splitSeq, breakpoint } = action.payload;
       state.root = root;
       state.selectedLeafId = firstLeafId(root);
       state.nextOrientation = "row";
       state.idSeq = idSeq;
       state.splitSeq = splitSeq;
+      state.activeBreakpoint = isBreakpointId(breakpoint) ? breakpoint : "base";
+    },
+    setBreakpoint(state, action: PayloadAction<BreakpointId>) {
+      if (isBreakpointId(action.payload)) state.activeBreakpoint = action.payload;
     },
     selectLeaf(state, action: PayloadAction<string>) {
       state.selectedLeafId = action.payload;
@@ -230,6 +245,7 @@ const layoutSlice = createSlice({
       state.nextOrientation = s.nextOrientation;
       state.idSeq = s.idSeq;
       state.splitSeq = s.splitSeq;
+      state.activeBreakpoint = s.activeBreakpoint;
     },
     splitSelected(state) {
       const sel = state.selectedLeafId;
@@ -540,6 +556,7 @@ const layoutSlice = createSlice({
 export const {
   hydrate,
   loadTree,
+  setBreakpoint,
   selectLeaf,
   toggleNextOrientation,
   reset,
