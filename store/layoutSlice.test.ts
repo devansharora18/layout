@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
 import reducer, {
   PALETTE,
+  clearOverrides,
   describeLeaf,
+  flipSplit,
   loadTree,
   rearrangeLeaves,
+  resetSplit,
+  setSplitSizes,
   splitSelected,
+  toggleLeafHidden,
   type LeafNode,
   type NodeModel,
+  type SplitNode,
 } from "./layoutSlice";
 import { PANE_COLORS } from "@/lib/unlayout";
 
@@ -155,5 +161,155 @@ describe("describeLeaf", () => {
     const added = firstChild.children[1];
     expect(added.type).toBe("leaf");
     expect(added).not.toHaveProperty("description");
+  });
+});
+
+function splitById(node: NodeModel, id: string): SplitNode | null {
+  if (node.type === "leaf") return null;
+  if (node.id === id) return node;
+  return splitById(node.children[0], id) ?? splitById(node.children[1], id);
+}
+
+function loadedTree() {
+  return reducer(freshState(), loadTree({ root: TREE, idSeq: 4, splitSeq: 3 }));
+}
+
+describe("responsive actions", () => {
+  it("writes base sizes globally and override sizes only to their breakpoint", () => {
+    let state = loadedTree();
+    state = reducer(state, setSplitSizes({ splitId: "split-1", sizes: [0.4, 0.6] }));
+    expect(splitById(state.root, "split-1")?.sizes).toEqual([0.4, 0.6]);
+
+    state = reducer(
+      state,
+      setSplitSizes({ splitId: "split-1", sizes: [0.6, 0.4], breakpoint: "md" })
+    );
+    const root = splitById(state.root, "split-1");
+    expect(root?.sizes).toEqual([0.4, 0.6]);
+    expect(root?.responsive?.md?.sizes).toEqual([0.6, 0.4]);
+    expect(root?.responsive?.sm).toBeUndefined();
+  });
+
+  it("clamps size pairs to the builder's 0.1–0.9 invariant", () => {
+    let state = loadedTree();
+    state = reducer(state, setSplitSizes({ splitId: "split-1", sizes: [0.02, 0.98] }));
+    expect(splitById(state.root, "split-1")?.sizes).toEqual([0.1, 0.9]);
+
+    state = reducer(
+      state,
+      setSplitSizes({ splitId: "split-1", sizes: [0.99, 0.01], breakpoint: "lg" })
+    );
+    expect(splitById(state.root, "split-1")?.responsive?.lg?.sizes).toEqual([0.9, 0.1]);
+  });
+
+  it("resets base to 50/50 and override ratios to inherited values", () => {
+    let state = loadedTree();
+    state = reducer(state, flipSplit({ splitId: "split-1", breakpoint: "md" }));
+    state = reducer(
+      state,
+      setSplitSizes({ splitId: "split-1", sizes: [0.3, 0.7], breakpoint: "md" })
+    );
+    expect(splitById(state.root, "split-1")?.responsive?.md).toEqual({
+      orientation: "col",
+      sizes: [0.3, 0.7],
+    });
+
+    state = reducer(state, resetSplit({ splitId: "split-1", breakpoint: "md" }));
+    expect(splitById(state.root, "split-1")?.responsive).toEqual({ md: { orientation: "col" } });
+
+    state = reducer(state, resetSplit({ splitId: "split-1" }));
+    expect(splitById(state.root, "split-1")?.sizes).toEqual([0.5, 0.5]);
+    expect(splitById(state.root, "split-1")?.responsive?.md?.orientation).toBe("col");
+  });
+
+  it("flips orientation at base, per breakpoint, and collapses inherited overrides", () => {
+    let state = loadedTree();
+    state = reducer(state, flipSplit({ splitId: "split-1", breakpoint: "base" }));
+    expect(splitById(state.root, "split-1")?.orientation).toBe("col");
+
+    state = loadedTree();
+    state = reducer(state, flipSplit({ splitId: "split-1", breakpoint: "md" }));
+    expect(splitById(state.root, "split-1")?.orientation).toBe("row");
+    expect(splitById(state.root, "split-1")?.responsive?.md?.orientation).toBe("col");
+
+    // Flipping back to the inherited value removes the override entirely.
+    state = reducer(state, flipSplit({ splitId: "split-1", breakpoint: "md" }));
+    expect(splitById(state.root, "split-1")).not.toHaveProperty("responsive");
+
+    // lg inherits md's column; flipping lg goes back to row as an lg override.
+    state = loadedTree();
+    state = reducer(state, flipSplit({ splitId: "split-1", breakpoint: "md" }));
+    state = reducer(state, flipSplit({ splitId: "split-1", breakpoint: "lg" }));
+    expect(splitById(state.root, "split-1")?.responsive).toEqual({
+      md: { orientation: "col" },
+      lg: { orientation: "row" },
+    });
+  });
+
+  it("toggles visibility at base and refuses to hide the last visible pane", () => {
+    let state = loadedTree();
+    state = reducer(state, toggleLeafHidden({ leafId: "leaf-1", breakpoint: "base" }));
+    expect(leafById(state.root, "leaf-1")?.hidden).toBe(true);
+
+    state = reducer(state, toggleLeafHidden({ leafId: "leaf-2", breakpoint: "base" }));
+    expect(leafById(state.root, "leaf-2")?.hidden).toBe(true);
+
+    // Only leaf-3 is visible now; hiding it must be refused.
+    const before = state;
+    state = reducer(state, toggleLeafHidden({ leafId: "leaf-3", breakpoint: "base" }));
+    expect(state).toEqual(before);
+
+    state = reducer(state, toggleLeafHidden({ leafId: "leaf-1", breakpoint: "base" }));
+    expect(leafById(state.root, "leaf-1")).not.toHaveProperty("hidden");
+  });
+
+  it("cascades visibility overrides per breakpoint", () => {
+    let state = loadedTree();
+    state = reducer(state, toggleLeafHidden({ leafId: "leaf-2", breakpoint: "md" }));
+    expect(leafById(state.root, "leaf-2")?.responsive).toEqual({ md: { hidden: true } });
+    expect(leafById(state.root, "leaf-2")).not.toHaveProperty("hidden");
+
+    // At md two leaves remain visible; hiding leaf-3 leaves leaf-1 only.
+    state = reducer(state, toggleLeafHidden({ leafId: "leaf-3", breakpoint: "md" }));
+    expect(leafById(state.root, "leaf-3")?.responsive?.md?.hidden).toBe(true);
+
+    // Hiding the last visible leaf at md is refused.
+    const before = state;
+    state = reducer(state, toggleLeafHidden({ leafId: "leaf-1", breakpoint: "md" }));
+    expect(state).toEqual(before);
+
+    // Showing leaf-2 at md returns to the inherited (visible) value: no override left.
+    state = reducer(state, toggleLeafHidden({ leafId: "leaf-2", breakpoint: "md" }));
+    expect(leafById(state.root, "leaf-2")).not.toHaveProperty("responsive");
+  });
+
+  it("clears all overrides at one breakpoint while keeping the others", () => {
+    let state = loadedTree();
+    state = reducer(state, flipSplit({ splitId: "split-1", breakpoint: "md" }));
+    state = reducer(state, setSplitSizes({ splitId: "split-1", sizes: [0.3, 0.7], breakpoint: "md" }));
+    state = reducer(state, setSplitSizes({ splitId: "split-1", sizes: [0.4, 0.6], breakpoint: "sm" }));
+    state = reducer(state, toggleLeafHidden({ leafId: "leaf-2", breakpoint: "md" }));
+    state = reducer(state, toggleLeafHidden({ leafId: "leaf-3", breakpoint: "sm" }));
+
+    state = reducer(state, clearOverrides({ breakpoint: "md" }));
+
+    expect(splitById(state.root, "split-1")?.responsive).toEqual({ sm: { sizes: [0.4, 0.6] } });
+    expect(leafById(state.root, "leaf-2")).not.toHaveProperty("responsive");
+    expect(leafById(state.root, "leaf-3")?.responsive).toEqual({ sm: { hidden: true } });
+  });
+
+  it("keeps visibility and responsive geometry with the slot when swapping panes", () => {
+    let state = loadedTree();
+    state = reducer(state, toggleLeafHidden({ leafId: "leaf-1", breakpoint: "base" }));
+    state = reducer(state, describeLeaf({ leafId: "leaf-2", description: "KPI cards." }));
+    state = reducer(state, rearrangeLeaves({ a: "leaf-1", b: "leaf-2" }));
+
+    expect(leafById(state.root, "leaf-1")).toMatchObject({
+      label: "Pane 2",
+      description: "KPI cards.",
+      hidden: true,
+    });
+    expect(leafById(state.root, "leaf-2")).toMatchObject({ label: "Pane 1" });
+    expect(leafById(state.root, "leaf-2")).not.toHaveProperty("hidden");
   });
 });
