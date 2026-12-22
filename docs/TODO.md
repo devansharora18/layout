@@ -14,6 +14,8 @@ host-only command. No `RUN ON HOST` commands are pending.
 
 ## Deliberately not in this spike
 
+- Per-breakpoint split/delete topology (direction, ratios and visibility are
+  the overrides; the tree structure itself stays global).
 - URL / bookmarklet capture (DOM bounding boxes into the same tree).
 - Gradient- and texture-tolerant gutter detection (see `docs/DECISIONS.md`).
 - OCR or semantic pane labels.

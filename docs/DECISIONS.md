@@ -167,3 +167,86 @@ Not doing:   centered hero, gradient blobs, three feature cards, invented stats
   the inputs also stop propagation.
 - Presets now carry descriptions so the landing-page prompt/JSON tabs show the
   new capability with real copy. The landing capability list gained a row.
+
+## Responsive breakpoints (follow-up)
+
+- **Model: one tree + cascading per-breakpoint overrides.** Chosen over
+  separate trees per breakpoint so the exported DOM stays singular and
+  Tailwind can express the differences with prefixes. Topology edits (split,
+  delete, rearrange, rename, describe) stay global on Base; overrides cover
+  split direction, ratios and leaf visibility. Per-breakpoint topology is
+  listed in the README roadmap instead of being half-built.
+- **Breakpoints are Tailwind's, mobile-first:** Base (0, preview 390), `sm`
+  (640), `md` (768), `lg` (1024). Preview widths are also the canvas
+  max-widths; the frame is `72vh` tall with a 340 px floor.
+- **Cascade:** `effective*` helpers walk down from the active breakpoint to
+  base and return the first defined override, so `md` inherits to `lg` unless
+  `lg` overrides it. Overrides are only stored when they differ from the
+  inherited value (flip/toggle compare against the previous breakpoint);
+  empty override objects and empty `responsive` maps are deleted.
+- **Node fields:** optional `hidden?: boolean` on leaves (base visibility) and
+  `responsive?: Partial<Record<"sm"|"md"|"lg", …>>` on leaves (`hidden`) and
+  splits (`orientation`, `sizes`). All optional, so existing persisted layouts
+  and Unlayout trees hydrate unchanged.
+- **Store actions:** `setSplitSizes` / `resetSplit` take an optional
+  `breakpoint` (default `base`); `resetSplit` at an override breakpoint removes
+  the ratio override so it inherits again. New `flipSplit`,
+  `toggleLeafHidden`, `clearOverrides`. Size pairs are clamped and rounded to
+  1e-6 in the store to keep siblings summing to 1 without float dust.
+  `toggleLeafHidden` refuses to hide the last visible leaf at that breakpoint.
+- **Slot vs identity:** `rearrangeLeaves` still swaps only label, description
+  and colour; base `hidden` and breakpoint overrides stay on the slot (like
+  geometry). `moveLeafToSplit` moves the whole leaf including its visibility;
+  splitting a leaf keeps its properties on the original leaf and the new leaf
+  is visible at all widths. Unlayout's recovered leaves have no overrides.
+- **Spec format:** responsive overrides live where the property naturally
+  belongs in the tree: `ratio` on a child (share of its parent, mirroring the
+  base format), `direction` on a split, `hidden` on a leaf. `toSpec` emits both
+  children's ratios whenever a split has a size override; `fromSpec` accepts
+  one or both and infers the sibling (`1 - r`), clamps 0.1–0.9 and normalises
+  like base ratios. Unknown breakpoint keys, non-object entries, wrong field
+  types, `direction` on a leaf and `hidden` on a split are rejected with
+  specific messages. Root ratio overrides are ignored (root has no parent).
+- **Prompt/schema:** breakpoint reading rules and Tailwind prefix instructions
+  (including hiding a hidden subtree's slot and the mobile-first cascade) are
+  only added when `treeHasResponsiveRules(root)` is true — trees without
+  overrides/hidden leaves keep the previous prompt byte-for-byte. Schema doc
+  documents the fields and a responsive example.
+- **Codegen extraction:** JSX and HTML generation moved out of the React
+  component into pure, tested functions in `lib/codegen.ts`.
+  - JSX: base display (`flex`/`hidden`) + base size (`flex-[x.xxx]`), then
+    only breakpoints where the effective value changes (`sm:flex`,
+    `md:hidden`, `md:flex-[x.xxx]`). A hidden slot stays in the DOM, which
+    matches the flex-grow behaviour: the remaining child fills the row.
+  - HTML + CSS now emits generated `layout-N` classes, a `<style>` block and
+    `@media (min-width: …)` rules instead of inline styles. Inline styles
+    cannot be overridden by media queries without `!important`, and the class
+    output keeps base rules readable and testable. Single-pane trees still
+    export a bare comment, as before.
+  - `CodeOutput` renders plain generated text and applies a small tokeniser for
+    highlighting; copy now writes the plain string directly instead of
+    stripping highlight spans.
+- **Canvas:** active breakpoint is local UI state (defaults to Base, resets to
+  Base on Reset). Resize drags capture the active breakpoint in the drag state;
+  the drag start reads effective sizes/orientation at that breakpoint and
+  writes the override to the same breakpoint. Keyboard arrow step stays 2%.
+  The flip handle is a small always-visible button centred on the divider at
+  the effective ratio position; it stops propagation so it does not start a
+  drag. When one child of a split is hidden, the split renders only the other
+  child full-size; if both are hidden the split renders nothing.
+  `BreakpointBar` has the preview tabs (role=tablist with arrow keys, orange
+  dot + sr-only "has overrides" when overridden), a "Clear <bp> overrides"
+  button, per-pane hide/show chips (struck through when hidden, disabled when
+  it is the last visible pane), and a short hint explaining inheritance.
+  Arrow-key pane rearranging now walks only leaves visible at the active
+  breakpoint.
+- **Empty-state edge:** a spec could hide every leaf at a breakpoint; the
+  canvas shows "Every pane is hidden at <bp>" with the pane strip still
+  available to show one. The UI itself cannot create that state.
+- **Tests:** unit coverage for cascade helpers, all responsive store actions
+  (including guards and cleanup), spec round-trip and every parser error,
+  prompt/schema gating, and exact JSX/HTML output including media-query
+  ordering. Browser flow (tabs, keyboard resize override, clear, flip both
+  ways, hide/show cascade, last-visible guard, persistence, HTML tab, preview
+  widths 390/1024, mobile overflow, console cleanliness) was driven with
+  Playwright from the environment.
