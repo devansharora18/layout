@@ -3,26 +3,35 @@
 import type React from "react";
 import { isLeaf, type SplitNode, type NodeModel, type Orientation } from "@/store/layoutSlice";
 import { MAX_SIZE, MIN_SIZE } from "@/lib/layoutSpec";
-import LeafView from "./LeafView";
+import LeafView, { type DropTarget } from "./LeafView";
 
 /** Arrow-key step for the focused divider, matching the landing page's 2%. */
 const NUDGE = 0.02;
 
-export default function SplitView(props: {
+interface SplitViewProps {
   split: SplitNode;
   selectedLeafId: string | null;
+  /** Pane currently being dragged, if any. */
+  dragSourceId: string | null;
+  /** Where that drag would land. */
+  dropTarget: DropTarget | null;
   onSelectLeaf: (id: string) => void;
-  onGutterMouseDown: (e: React.MouseEvent<HTMLDivElement>, split: SplitNode) => void;
+  onGutterPointerDown: (e: React.PointerEvent<HTMLDivElement>, split: SplitNode) => void;
+  onGutterPointerMove: (e: React.PointerEvent<HTMLDivElement>) => void;
+  onGutterPointerUp: (e: React.PointerEvent<HTMLDivElement>) => void;
   onResizeSplit: (splitId: string, sizes: [number, number]) => void;
   splitRefs: React.RefObject<Map<string, HTMLDivElement | null>>;
-  onLeafDragStart: (leafId: string) => void;
-  onLeafDrop: (leafId: string) => void;
-  onLeafDropEdge: (leafId: string, edge: "top" | "right" | "bottom" | "left") => void;
+  onRearrangePointerDown: (e: React.PointerEvent<HTMLElement>, leafId: string) => void;
+  onRearrangePointerMove: (e: React.PointerEvent<HTMLElement>) => void;
+  onRearrangePointerUp: (e: React.PointerEvent<HTMLElement>) => void;
+  onPaneKeyDown: (e: React.KeyboardEvent<HTMLElement>, leafId: string) => void;
   onResetSplit: (splitId: string) => void;
   onRenameLeaf: (leafId: string, newLabel: string) => void;
   onDeleteLeaf: (leafId: string) => void;
   onSplitLeaf: (leafId: string, orientation: Orientation) => void;
-}) {
+}
+
+export default function SplitView(props: SplitViewProps) {
   const { split } = props;
   const isRow = split.orientation === "row";
   const dirClass = isRow ? "flex-row" : "flex-col";
@@ -68,10 +77,23 @@ export default function SplitView(props: {
           userSelect: "none",
           touchAction: "none",
         }}
-        onMouseDown={(e) => {
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
           e.stopPropagation();
-          props.onGutterMouseDown(e, split);
+          // preventDefault stops the native text-selection drag, which Chrome turns
+          // into a pointercancel as soon as the pointer moves. It also suppresses the
+          // default focus, so focus explicitly — the divider must stay arrow-resizable
+          // after a click.
+          e.preventDefault();
+          e.currentTarget.focus();
+          // Capture so move/up keep coming to the handle once the drag leaves it —
+          // and so this works for touch, not just the mouse.
+          e.currentTarget.setPointerCapture(e.pointerId);
+          props.onGutterPointerDown(e, split);
         }}
+        onPointerMove={(e) => props.onGutterPointerMove(e)}
+        onPointerUp={(e) => props.onGutterPointerUp(e)}
+        onPointerCancel={(e) => props.onGutterPointerUp(e)}
         onDoubleClick={(e) => {
           e.stopPropagation();
           // Reset to 50/50 on double click
@@ -117,41 +139,26 @@ export default function SplitView(props: {
   );
 }
 
-function RenderNode({
-  node,
-  ratio,
-  ...rest
-}: {
-  node: NodeModel;
-  ratio: number;
-  selectedLeafId: string | null;
-  onSelectLeaf: (id: string) => void;
-  onGutterMouseDown: (e: React.MouseEvent<HTMLDivElement>, split: SplitNode) => void;
-  onResizeSplit: (splitId: string, sizes: [number, number]) => void;
-  splitRefs: React.RefObject<Map<string, HTMLDivElement | null>>;
-  onLeafDragStart: (leafId: string) => void;
-  onLeafDrop: (leafId: string) => void;
-  onLeafDropEdge: (leafId: string, edge: "top" | "right" | "bottom" | "left") => void;
-  onResetSplit: (splitId: string) => void;
-  onRenameLeaf: (leafId: string, newLabel: string) => void;
-  onDeleteLeaf: (leafId: string) => void;
-  onSplitLeaf: (leafId: string, orientation: Orientation) => void;
-}) {
+function RenderNode({ node, ratio, ...rest }: SplitViewProps & { node: NodeModel; ratio: number }) {
   if (isLeaf(node)) {
     return (
       <LeafView
         leaf={node}
         ratio={ratio}
         selected={rest.selectedLeafId === node.id}
+        isDragSource={rest.dragSourceId === node.id}
+        dropTarget={rest.dropTarget}
         onSelect={() => rest.onSelectLeaf(node.id)}
-        onDragStart={() => rest.onLeafDragStart(node.id)}
-        onDrop={() => rest.onLeafDrop(node.id)}
-        onDropEdge={(edge) => rest.onLeafDropEdge(node.id, edge)}
+        onRearrangePointerDown={rest.onRearrangePointerDown}
+        onRearrangePointerMove={rest.onRearrangePointerMove}
+        onRearrangePointerUp={rest.onRearrangePointerUp}
+        onPaneKeyDown={rest.onPaneKeyDown}
         onRename={(newLabel) => rest.onRenameLeaf(node.id, newLabel)}
         onDelete={() => rest.onDeleteLeaf(node.id)}
         onSplit={(orientation) => rest.onSplitLeaf(node.id, orientation)}
       />
     );
   }
+
   return <SplitView {...rest} split={node} />;
 }

@@ -4,14 +4,33 @@ import { useState, useRef } from "react";
 import type { LeafNode, Orientation } from "@/store/layoutSlice";
 import type React from "react";
 
+export type Edge = "top" | "right" | "bottom" | "left";
+
+/** Where a dragged pane would land: on one of another pane's edges (split it), or
+ *  on the pane itself (`edge: null` — swap the two). */
+export interface DropTarget {
+  leafId: string;
+  edge: Edge | null;
+}
+
+const SNAP_ZONES: { edge: Edge; box: string }[] = [
+  { edge: "top", box: "absolute top-0 left-0 right-0 h-1/3" },
+  { edge: "bottom", box: "absolute bottom-0 left-0 right-0 h-1/3" },
+  { edge: "left", box: "absolute top-0 left-0 bottom-0 w-1/3" },
+  { edge: "right", box: "absolute top-0 right-0 bottom-0 w-1/3" },
+];
+
 export default function LeafView({
   leaf,
   ratio,
   selected,
+  isDragSource,
+  dropTarget,
   onSelect,
-  onDragStart,
-  onDrop,
-  onDropEdge,
+  onRearrangePointerDown,
+  onRearrangePointerMove,
+  onRearrangePointerUp,
+  onPaneKeyDown,
   onRename,
   onDelete,
   onSplit,
@@ -20,19 +39,23 @@ export default function LeafView({
   /** This pane's share of its parent, shown as a measurement readout. */
   ratio: number;
   selected: boolean;
+  isDragSource: boolean;
+  dropTarget: DropTarget | null;
   onSelect: () => void;
-  onDragStart: () => void;
-  onDrop: () => void;
-  onDropEdge?: (edge: "top" | "right" | "bottom" | "left") => void;
+  onRearrangePointerDown: (e: React.PointerEvent<HTMLElement>, leafId: string) => void;
+  onRearrangePointerMove: (e: React.PointerEvent<HTMLElement>) => void;
+  onRearrangePointerUp: (e: React.PointerEvent<HTMLElement>) => void;
+  onPaneKeyDown: (e: React.KeyboardEvent<HTMLElement>, leafId: string) => void;
   onRename?: (newLabel: string) => void;
   onDelete?: () => void;
   onSplit?: (orientation: Orientation) => void;
 }) {
   const [isEditing, setIsEditing] = useState(false);
   const [editValue, setEditValue] = useState(leaf.label);
-  const [dragOverEdge, setDragOverEdge] = useState<"top" | "right" | "bottom" | "left" | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
+
+  const activeEdge = dropTarget && dropTarget.leafId === leaf.id ? dropTarget.edge : null;
+  const isSwapTarget = dropTarget?.leafId === leaf.id && dropTarget.edge === null;
 
   const handleStartEdit = () => {
     setIsEditing(true);
@@ -67,97 +90,48 @@ export default function LeafView({
     }
   };
 
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    
-    if (!containerRef.current) return;
-    
-    const rect = containerRef.current.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    
-    const edgeThreshold = 60; // pixels from edge
-    
-    // Determine which edge is closest
-    const distanceTop = y;
-    const distanceBottom = rect.height - y;
-    const distanceLeft = x;
-    const distanceRight = rect.width - x;
-    
-    const minDistance = Math.min(distanceTop, distanceBottom, distanceLeft, distanceRight);
-    
-    if (minDistance < edgeThreshold) {
-      if (minDistance === distanceTop) {
-        setDragOverEdge("top");
-      } else if (minDistance === distanceBottom) {
-        setDragOverEdge("bottom");
-      } else if (minDistance === distanceLeft) {
-        setDragOverEdge("left");
-      } else {
-        setDragOverEdge("right");
-      }
-    } else {
-      setDragOverEdge(null);
-    }
-  };
-
-  const handleDragLeave = () => {
-    setDragOverEdge(null);
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    
-    if (dragOverEdge && onDropEdge) {
-      // Move the dragged pane to this edge
-      onDropEdge(dragOverEdge);
-    } else {
-      // Default drop behavior (swap)
-      onDrop();
-    }
-    
-    setDragOverEdge(null);
-  };
-
-  /* Edge snap zones: which third of the pane, and which way it would split. */
-  const snapZones: {
-    edge: "top" | "right" | "bottom" | "left";
-    box: string;
-  }[] = [
-    { edge: "top", box: "absolute top-0 left-0 right-0 h-1/3" },
-    { edge: "bottom", box: "absolute bottom-0 left-0 right-0 h-1/3" },
-    { edge: "left", box: "absolute top-0 left-0 bottom-0 w-1/3" },
-    { edge: "right", box: "absolute top-0 right-0 bottom-0 w-1/3" },
-  ];
-
   return (
     <div
-      ref={containerRef}
-      className={`relative flex h-full w-full flex-col border transition-colors duration-150 group cursor-grab active:cursor-grabbing ${
-        selected ? "border-signal bg-signal/10" : "border-rule bg-board/45 hover:bg-board"
+      data-leaf-id={leaf.id}
+      tabIndex={0}
+      aria-label={`${leaf.label} pane, ${Math.round(ratio * 100)} percent of its parent. Enter selects, arrow keys reorder.`}
+      className={`relative flex h-full w-full flex-col border transition-colors duration-150 group outline-offset-[-2px] ${
+        isDragSource
+          ? "border-signal border-dashed bg-signal/5 opacity-40"
+          : selected
+            ? "border-signal bg-signal/10"
+            : "border-rule bg-board/45 hover:bg-board"
       }`}
-      draggable
-      onDragStart={(e) => {
-        // Check if drag started from a gutter or rename area
-        const target = e.target as HTMLElement;
-        if (target.closest('.gutter-button') || target.closest('.rename-area')) {
-          e.preventDefault();
-          return;
-        }
-        e.dataTransfer.setData("text/plain", leaf.id);
-        onDragStart();
+      onKeyDown={(e) => onPaneKeyDown(e, leaf.id)}
+      onPointerDown={(e) => {
+        // Only the pane's own controls own their pointer. The body is draggable —
+        // the old HTML5 version excluded the whole .rename-area, which fills the
+        // pane, so a rearrange could only ever start from the pane's border.
+        if (e.pointerType === "touch") return;
+        if ((e.target as HTMLElement).closest(".gutter-button, [data-grip], button, input")) return;
+        onRearrangePointerDown(e, leaf.id);
       }}
+      onPointerMove={onRearrangePointerMove}
+      onPointerUp={onRearrangePointerUp}
+      onPointerCancel={onRearrangePointerUp}
       onClick={(e) => {
         e.stopPropagation();
         onSelect();
       }}
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
     >
+      {/* Centre drop: the two panes trade places. Not on the pane being dragged —
+          dropping a pane on itself is a no-op, so it must not offer it. */}
+      {isSwapTarget && !isDragSource ? (
+        <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center border-2 border-dashed border-signal bg-signal/10">
+          <span className="border border-signal bg-signal px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.14em] text-signal-ink">
+            Swap
+          </span>
+        </div>
+      ) : null}
+
       {/* Edge snap drop zones — where in the pane the dragged region would land */}
-      {snapZones.map((zone) =>
-        dragOverEdge === zone.edge ? (
+      {SNAP_ZONES.map((zone) =>
+        activeEdge === zone.edge ? (
           <div
             key={zone.edge}
             className={`${zone.box} z-40 border-2 border-dashed border-signal bg-signal/10 pointer-events-none`}
@@ -181,7 +155,7 @@ export default function LeafView({
         ].map((gutter) => (
           <div
             key={gutter.key}
-            className={`${gutter.className} z-10 flex items-center justify-center opacity-0 transition-opacity duration-150 group-hover:opacity-100`}
+            className={`pane-affordance ${gutter.className} z-10 flex items-center justify-center opacity-0 transition-opacity duration-150 group-hover:opacity-100`}
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -208,32 +182,59 @@ export default function LeafView({
           </div>
         ))}
 
-      <div className="rename-area relative flex flex-1 items-start justify-start overflow-hidden p-1.5 sm:p-3">
-        {/* Delete button — appears on hover, kept clear of the label and the gutters */}
-        {onDelete && (
-          <button
-            type="button"
-            className="absolute bottom-1.5 right-1.5 z-30 inline-flex h-5 w-5 items-center justify-center border border-rule bg-sheet/90 text-faint opacity-0 transition-all duration-150 hover:border-signal hover:text-signal group-hover:opacity-100"
-            aria-label="Delete pane"
-            title="Delete pane"
-            onClick={(e) => {
-              e.stopPropagation();
-              onDelete();
-            }}
-          >
-            <svg
-              viewBox="0 0 12 12"
-              className="h-2.5 w-2.5"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              aria-hidden="true"
-            >
-              <path d="M3 3l6 6M9 3l-6 6" strokeLinecap="round" />
-            </svg>
-          </button>
-        )}
+      {/* Grip — the one thing in the pane that can start a drag on a touch screen,
+          because it opts out of the browser's scroll gesture. */}
+      <button
+        type="button"
+        data-grip
+        aria-label={`Drag ${leaf.label} to rearrange`}
+        title="Drag to rearrange"
+        className="absolute bottom-1.5 left-1.5 z-30 inline-flex h-5 w-5 cursor-grab touch-none items-center justify-center border border-rule bg-sheet/90 text-faint opacity-60 transition-all duration-150 hover:border-signal hover:text-signal hover:opacity-100 group-hover:opacity-100 active:cursor-grabbing"
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          e.stopPropagation();
+          onRearrangePointerDown(e, leaf.id);
+        }}
+        onPointerMove={onRearrangePointerMove}
+        onPointerUp={onRearrangePointerUp}
+        onPointerCancel={onRearrangePointerUp}
+      >
+        <svg viewBox="0 0 12 12" className="h-2.5 w-2.5" fill="currentColor" aria-hidden="true">
+          <circle cx="4" cy="3" r="1" />
+          <circle cx="8" cy="3" r="1" />
+          <circle cx="4" cy="6" r="1" />
+          <circle cx="8" cy="6" r="1" />
+          <circle cx="4" cy="9" r="1" />
+          <circle cx="8" cy="9" r="1" />
+        </svg>
+      </button>
 
+      {/* Delete button — appears on hover, kept clear of the label and the gutters */}
+      {onDelete && (
+        <button
+          type="button"
+          className="pane-affordance absolute bottom-1.5 right-1.5 z-30 inline-flex h-5 w-5 items-center justify-center border border-rule bg-sheet/90 text-faint opacity-0 transition-all duration-150 hover:border-signal hover:text-signal group-hover:opacity-100"
+          aria-label="Delete pane"
+          title="Delete pane"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDelete();
+          }}
+        >
+          <svg
+            viewBox="0 0 12 12"
+            className="h-2.5 w-2.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            aria-hidden="true"
+          >
+            <path d="M3 3l6 6M9 3l-6 6" strokeLinecap="round" />
+          </svg>
+        </button>
+      )}
+
+      <div className="rename-area relative flex flex-1 items-start justify-start overflow-hidden p-1.5 sm:p-3">
         <span className="relative flex w-full min-w-0 items-baseline gap-1.5 overflow-hidden">
           {/* The pane's identity colour, kept as a legend key rather than a slab fill */}
           <span
@@ -250,7 +251,7 @@ export default function LeafView({
               onChange={(e) => setEditValue(e.target.value)}
               onBlur={handleSaveEdit}
               onKeyDown={handleKeyDown}
-              className="z-20 min-w-[60px] max-w-[140px] border border-signal bg-well px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.12em] text-ink outline-none"
+              className="z-20 min-w-[60px] max-w-[140px] select-text border border-signal bg-well px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.12em] text-ink outline-none"
               onClick={(e) => e.stopPropagation()}
             />
           ) : (

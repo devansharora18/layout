@@ -223,6 +223,19 @@ html {
   background-repeat: no-repeat;
 }
 
+/* Pane controls (split gutters, delete) reveal themselves on hover — which touch
+   and keyboard users never get. Keep them visible where there is no hover, and
+   whenever focus is inside the pane so a keyboard user can see what they focused. */
+@media (hover: none) {
+  .pane-affordance {
+    opacity: 1;
+  }
+}
+
+.group:focus-within .pane-affordance {
+  opacity: 1;
+}
+
 /* Diagonal hatch, reserved for "not built yet". */
 .hatch {
   background-image: repeating-linear-gradient(

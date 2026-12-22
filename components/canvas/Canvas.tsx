@@ -7,8 +7,9 @@ import {
   type NodeModel,
   type SplitNode,
   type Orientation,
-  isSplit,
   isLeaf,
+  hydrate as hydrateAction,
+  readPersistedLayout,
   selectLeaf as selectLeafAction,
   reset as resetAction,
   splitLeafInDirection as splitLeafInDirectionAction,
@@ -20,22 +21,40 @@ import {
   moveLeafToSplit as moveLeafToSplitAction,
 } from "@/store/layoutSlice";
 import type { RootState } from "@/store";
+import { MAX_SIZE, MIN_SIZE } from "@/lib/layoutSpec";
 import SplitView from "./SplitView";
-import LeafView from "./LeafView";
+import LeafView, { type DropTarget, type Edge } from "./LeafView";
+
+/** How close to a pane's edge the pointer must be for a split rather than a swap. */
+const EDGE_THRESHOLD = 60;
+
+/** Leaves in reading order — the sequence the arrow keys walk. */
+function orderedLeafIds(node: NodeModel): string[] {
+  return node.type === "leaf"
+    ? [node.id]
+    : [...orderedLeafIds(node.children[0]), ...orderedLeafIds(node.children[1])];
+}
 
 type DragState =
   | {
       kind: "resize";
       splitId: string;
+      pointerId: number;
       axis: "x" | "y";
       containerSize: number; // width or height depending on axis
       startPos: number; // clientX or clientY
       startSizes: [number, number];
-      gutter: number;
     }
   | {
       kind: "rearrange";
       sourceLeafId: string;
+      pointerId: number;
+      originX: number;
+      originY: number;
+      /** px of travel before the drag activates, so a plain click still selects. */
+      threshold: number;
+      active: boolean;
+      over: DropTarget | null;
     };
 
 export default function Canvas() {
@@ -46,15 +65,16 @@ export default function Canvas() {
   // drag state (resize or rearrange)
   const [drag, setDrag] = useState<DragState | null>(null);
 
+  // Apply the saved tree after mount. The store deliberately starts from the
+  // default so the server output and the first client render agree; reading
+  // localStorage during render is what caused the hydration mismatch.
+  useEffect(() => {
+    const saved = readPersistedLayout();
+    if (saved) dispatch(hydrateAction(saved));
+  }, [dispatch]);
+
   // Refs to find sizes during resize
   const splitRefs = useRef(new Map<string, HTMLDivElement | null>());
-
-  // Tree lookup helper (local pure function)
-  const findNode = useCallback((n: NodeModel, id: string): NodeModel | null => {
-    if (n.id === id) return n;
-    if (isSplit(n)) return findNode(n.children[0], id) ?? findNode(n.children[1], id);
-    return null;
-  }, []);
 
   // Split a leaf in a specific direction
   const handleSplit = useCallback((leafId: string, orientation: Orientation) => {
@@ -67,111 +87,168 @@ export default function Canvas() {
     setDrag(null);
   }, [dispatch]);
 
-  // Handle resizing via gutters
-  const onGutterMouseDown = useCallback(
-    (e: React.MouseEvent<HTMLDivElement>, split: SplitNode) => {
-      e.preventDefault();
+  // Handle resizing via the gutters. Pointer events (not mouse) so a finger works
+  // too: the gutter captures the pointer, so move/up keep arriving even when the
+  // finger or cursor leaves the 10px handle.
+  const onGutterPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>, split: SplitNode) => {
+      if (e.button !== 0) return;
       const container = splitRefs.current.get(split.id);
       if (!container) return;
       const rect = container.getBoundingClientRect();
       const axis = split.orientation === "row" ? "x" : "y";
-      const containerSize = axis === "x" ? rect.width : rect.height;
-      const startPos = axis === "x" ? e.clientX : e.clientY;
-      const gutter = split.orientation === "row" ? 6 : 6; // px
       setDrag({
         kind: "resize",
         splitId: split.id,
+        pointerId: e.pointerId,
         axis,
-        containerSize,
-        startPos,
+        containerSize: axis === "x" ? rect.width : rect.height,
+        startPos: axis === "x" ? e.clientX : e.clientY,
         startSizes: [...split.sizes] as [number, number],
-        gutter,
       });
-      // UX: show resize cursor and disable selecting text during drag
-      document.body.style.userSelect = "none";
-      document.body.style.cursor = axis === "x" ? "col-resize" : "row-resize";
     },
     []
   );
 
-  useEffect(() => {
-    function onMove(ev: MouseEvent) {
-      if (!drag || drag.kind !== "resize") return;
+  const onGutterPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!drag || drag.kind !== "resize" || e.pointerId !== drag.pointerId) return;
       const { splitId, axis, containerSize, startPos, startSizes } = drag;
-      const pos = axis === "x" ? ev.clientX : ev.clientY;
-      const deltaPx = pos - startPos;
-      const deltaFrac = containerSize > 0 ? deltaPx / containerSize : 0;
-      // Apply to first size, clamp between 0.1 and 0.9 to keep min sizes
-      const min = 0.1;
-      const max = 0.9;
-      let a = startSizes[0] + deltaFrac;
-      a = Math.max(min, Math.min(max, a));
-      const b = 1 - a;
-      dispatch(setSplitSizesAction({ splitId, sizes: [a, b] }));
-    }
-    function onUp() {
-      if (drag && drag.kind === "resize") {
-        setDrag(null);
-        document.body.style.userSelect = "";
-        document.body.style.cursor = "";
-      }
-    }
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-    return () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-  }, [dispatch, drag]);
-
-  // Rearrangement (swap labels/colors) via HTML5 drag and drop between leaf headers
-  const onLeafDragStart = useCallback((leafId: string) => {
-    setDrag({ kind: "rearrange", sourceLeafId: leafId });
-  }, []);
-
-  const onLeafDrop = useCallback(
-    (targetLeafId: string) => {
-      if (!drag || drag.kind !== "rearrange") return;
-      const sourceId = drag.sourceLeafId;
-      if (sourceId === targetLeafId) return setDrag(null);
-
-      // Swap labels/colors of the two leaves
-      const sourceNode = findNode(root, sourceId);
-      const targetNode = findNode(root, targetLeafId);
-      if (!sourceNode || !targetNode || !isLeaf(sourceNode) || !isLeaf(targetNode)) {
-        setDrag(null);
-        return;
-      }
-      dispatch(rearrangeLeavesAction({ a: sourceId, b: targetLeafId }));
-      setDrag(null);
-    },
-    [dispatch, drag, findNode, root]
-  );
-
-  const onLeafDropEdge = useCallback(
-    (targetLeafId: string, edge: "top" | "right" | "bottom" | "left") => {
-      if (!drag || drag.kind !== "rearrange") return;
-      const sourceId = drag.sourceLeafId;
-      if (sourceId === targetLeafId) return setDrag(null);
-
-      // Determine orientation based on edge
-      const orientation: Orientation = (edge === "left" || edge === "right") ? "row" : "col";
-      
-      // Move the source leaf to split at the target
-      dispatch(moveLeafToSplitAction({ 
-        sourceLeafId: sourceId, 
-        targetLeafId, 
-        orientation 
-      }));
-      setDrag(null);
+      const pos = axis === "x" ? e.clientX : e.clientY;
+      const deltaFrac = containerSize > 0 ? (pos - startPos) / containerSize : 0;
+      const a = Math.max(MIN_SIZE, Math.min(MAX_SIZE, startSizes[0] + deltaFrac));
+      dispatch(setSplitSizesAction({ splitId, sizes: [a, 1 - a] }));
     },
     [dispatch, drag]
+  );
+
+  const onGutterPointerUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!drag || drag.kind !== "resize" || e.pointerId !== drag.pointerId) return;
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+      setDrag(null);
+    },
+    [drag]
+  );
+
+  // While a resize is in flight: no text selection anywhere, and the cursor stays a
+  // resize cursor even if the pointer strays off the 10px handle.
+  useEffect(() => {
+    if (!drag || drag.kind !== "resize") return;
+    const { cursor, userSelect } = document.body.style;
+    document.body.style.cursor = drag.axis === "x" ? "col-resize" : "row-resize";
+    document.body.style.userSelect = "none";
+    return () => {
+      document.body.style.cursor = cursor;
+      document.body.style.userSelect = userSelect;
+    };
+  }, [drag]);
+
+  /* Resolve the pane under the pointer and where in it the drop would land. Hit
+     testing is ours to do now — HTML5 drag-and-drop used to report the drop target
+     for free, but it also made reordering impossible on a touch screen. */
+  const findDropTarget = useCallback((x: number, y: number): DropTarget | null => {
+    const host = document.elementFromPoint(x, y)?.closest("[data-leaf-id]") as HTMLElement | null;
+    const leafId = host?.dataset.leafId;
+    if (!host || !leafId) return null;
+
+    const rect = host.getBoundingClientRect();
+    const distance: Record<Edge, number> = {
+      top: y - rect.top,
+      bottom: rect.bottom - y,
+      left: x - rect.left,
+      right: rect.right - x,
+    };
+    const nearest = (Object.keys(distance) as Edge[]).reduce((a, b) =>
+      distance[a] <= distance[b] ? a : b
+    );
+
+    return { leafId, edge: distance[nearest] < EDGE_THRESHOLD ? nearest : null };
+  }, []);
+
+  const onRearrangePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLElement>, leafId: string) => {
+      if (e.button !== 0) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      setDrag({
+        kind: "rearrange",
+        sourceLeafId: leafId,
+        pointerId: e.pointerId,
+        originX: e.clientX,
+        originY: e.clientY,
+        // The grip is already an explicit drag affordance, so it commits at once;
+        // dragging a pane body waits a few pixels to leave click-to-select intact.
+        threshold: (e.target as HTMLElement).closest("[data-grip]") ? 0 : 6,
+        active: false,
+        over: null,
+      });
+    },
+    []
+  );
+
+  const onRearrangePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      if (!drag || drag.kind !== "rearrange" || e.pointerId !== drag.pointerId) return;
+      const travelled = Math.hypot(e.clientX - drag.originX, e.clientY - drag.originY);
+      if (!drag.active && travelled < drag.threshold) return;
+      setDrag({ ...drag, active: true, over: findDropTarget(e.clientX, e.clientY) });
+    },
+    [drag, findDropTarget]
+  );
+
+  const onRearrangePointerUp = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      if (!drag || drag.kind !== "rearrange" || e.pointerId !== drag.pointerId) return;
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+
+      const { active, over, sourceLeafId } = drag;
+      setDrag(null);
+      if (!active || !over || over.leafId === sourceLeafId) return;
+
+      if (over.edge) {
+        // Dropped near an edge: split that pane, dragging the source in beside it.
+        const orientation: Orientation = over.edge === "left" || over.edge === "right" ? "row" : "col";
+        dispatch(
+          moveLeafToSplitAction({ sourceLeafId, targetLeafId: over.leafId, orientation })
+        );
+      } else {
+        // Dropped on the body: swap the two panes' labels and colours.
+        dispatch(rearrangeLeavesAction({ a: sourceLeafId, b: over.leafId }));
+      }
+    },
+    [dispatch, drag]
+  );
+
+  // Keyboard equivalent of the centre drop: Enter selects, ← / → trade places with
+  // the neighbouring pane. HTML5 drag-and-drop had no keyboard path at all.
+  const onPaneKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLElement>, leafId: string) => {
+      if (e.key === "Enter" || e.key === " ") {
+        // Only when the pane itself holds focus — its controls keep their own keys.
+        if (e.target !== e.currentTarget) return;
+        e.preventDefault();
+        dispatch(selectLeafAction(leafId));
+        return;
+      }
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      e.preventDefault();
+      const order = orderedLeafIds(root);
+      const index = order.indexOf(leafId);
+      const neighbour = order[index + (e.key === "ArrowLeft" ? -1 : 1)];
+      if (index < 0 || !neighbour) return;
+      dispatch(rearrangeLeavesAction({ a: leafId, b: neighbour }));
+    },
+    [dispatch, root]
   );
 
   // Render
   return (
     <div className="w-full max-w-5xl h-[80vh] flex flex-col gap-4">
-      <div className="flex-1 relative overflow-hidden border border-rule bg-well">
+      <div className="flex-1 relative overflow-hidden border border-rule bg-well select-none">
         {/* Reset — top-right, clear of the pane labels at top-left */}
         <button
           className="absolute right-2 top-2 z-50 inline-flex items-center gap-1.5 border border-rule bg-sheet/90 px-2 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-mute backdrop-blur-sm transition-colors duration-150 hover:border-rule-2 hover:text-ink"
@@ -198,10 +275,13 @@ export default function Canvas() {
             leaf={root}
             ratio={1}
             selected={selectedLeafId === root.id}
+            isDragSource={drag?.kind === "rearrange" && drag.sourceLeafId === root.id}
+            dropTarget={drag?.kind === "rearrange" ? drag.over : null}
             onSelect={() => dispatch(selectLeafAction(root.id))}
-            onDragStart={() => onLeafDragStart(root.id)}
-            onDrop={() => onLeafDrop(root.id)}
-            onDropEdge={(edge) => onLeafDropEdge(root.id, edge)}
+            onRearrangePointerDown={onRearrangePointerDown}
+            onRearrangePointerMove={onRearrangePointerMove}
+            onRearrangePointerUp={onRearrangePointerUp}
+            onPaneKeyDown={onPaneKeyDown}
             onRename={(newLabel) => dispatch(renameLeafAction({ leafId: root.id, newLabel }))}
             onDelete={() => dispatch(removeLeafAction({ leafId: root.id }))}
             onSplit={(orientation) => handleSplit(root.id, orientation)}
@@ -211,11 +291,16 @@ export default function Canvas() {
             split={root as SplitNode}
             selectedLeafId={selectedLeafId}
             onSelectLeaf={(id) => dispatch(selectLeafAction(id))}
-            onGutterMouseDown={onGutterMouseDown}
+            onGutterPointerDown={onGutterPointerDown}
+            onGutterPointerMove={onGutterPointerMove}
+            onGutterPointerUp={onGutterPointerUp}
             splitRefs={splitRefs}
-            onLeafDragStart={onLeafDragStart}
-            onLeafDrop={onLeafDrop}
-            onLeafDropEdge={onLeafDropEdge}
+            onRearrangePointerDown={onRearrangePointerDown}
+            onRearrangePointerMove={onRearrangePointerMove}
+            onRearrangePointerUp={onRearrangePointerUp}
+            onPaneKeyDown={onPaneKeyDown}
+            dragSourceId={drag?.kind === "rearrange" ? drag.sourceLeafId : null}
+            dropTarget={drag?.kind === "rearrange" ? drag.over : null}
             onResetSplit={(splitId) => dispatch(resetSplitAction({ splitId }))}
             onResizeSplit={(splitId, sizes) => dispatch(setSplitSizesAction({ splitId, sizes }))}
             onRenameLeaf={(leafId, newLabel) => dispatch(renameLeafAction({ leafId, newLabel }))}

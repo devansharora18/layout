@@ -57,7 +57,13 @@ function validateState(obj: any): obj is LayoutState {
   return true;
 }
 
-function loadPersistedState(): LayoutState | undefined {
+/**
+ * Reads the last saved tree. Client-only, and only ever called from an effect:
+ * rendering straight from localStorage meant the server shipped the default tree
+ * while the client's first render had the saved one, which React reported as a
+ * hydration mismatch (error #418) on every load for anyone with a saved layout.
+ */
+export function readPersistedLayout(): LayoutState | undefined {
   try {
     if (typeof window === "undefined") return undefined;
     const raw = window.localStorage.getItem(LAYOUT_PERSIST_KEY);
@@ -71,20 +77,17 @@ function loadPersistedState(): LayoutState | undefined {
   return undefined;
 }
 
+/** The state both the server and the client's first render agree on. The colour is
+ *  fixed rather than random for exactly that reason — `Math.random()` here would
+ *  make the markup differ between the two renders. Splits still pick at random. */
 function defaultState(): LayoutState {
   return {
-    root: { id: "root", type: "leaf", label: "Div 1", color: randomColor() },
+    root: { id: "root", type: "leaf", label: "Div 1", color: palette[0] },
     selectedLeafId: "root",
     nextOrientation: "row",
     idSeq: 2,
     splitSeq: 1,
   };
-}
-
-function initState(): LayoutState {
-  const persisted = loadPersistedState();
-  if (persisted) return persisted;
-  return defaultState();
 }
 
 // Utilities to update/find nodes in tree
@@ -110,8 +113,17 @@ function findNode(n: NodeModel, id: string): NodeModel | null {
 
 const layoutSlice = createSlice({
   name: "layout",
-  initialState: initState(),
+  initialState: defaultState(),
   reducers: {
+    /** Applies a saved tree once the client has mounted. */
+    hydrate(state, action: PayloadAction<LayoutState>) {
+      const saved = action.payload;
+      state.root = saved.root;
+      state.selectedLeafId = saved.selectedLeafId;
+      state.nextOrientation = saved.nextOrientation;
+      state.idSeq = saved.idSeq;
+      state.splitSeq = saved.splitSeq;
+    },
     selectLeaf(state, action: PayloadAction<string>) {
       state.selectedLeafId = action.payload;
     },
@@ -306,6 +318,7 @@ const layoutSlice = createSlice({
 });
 
 export const {
+  hydrate,
   selectLeaf,
   toggleNextOrientation,
   reset,
