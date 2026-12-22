@@ -2,6 +2,7 @@
 
 import { useState, useRef } from "react";
 import type { LeafNode, Orientation } from "@/store/layoutSlice";
+import { MAX_DESCRIPTION_LENGTH } from "@/lib/layoutSpec";
 import type React from "react";
 
 export type Edge = "top" | "right" | "bottom" | "left";
@@ -32,6 +33,7 @@ export default function LeafView({
   onRearrangePointerUp,
   onPaneKeyDown,
   onRename,
+  onDescribe,
   onDelete,
   onSplit,
 }: {
@@ -47,12 +49,16 @@ export default function LeafView({
   onRearrangePointerUp: (e: React.PointerEvent<HTMLElement>) => void;
   onPaneKeyDown: (e: React.KeyboardEvent<HTMLElement>, leafId: string) => void;
   onRename?: (newLabel: string) => void;
+  onDescribe?: (description: string) => void;
   onDelete?: () => void;
   onSplit?: (orientation: Orientation) => void;
 }) {
   const [isEditing, setIsEditing] = useState(false);
   const [editValue, setEditValue] = useState(leaf.label);
   const inputRef = useRef<HTMLInputElement>(null);
+  const [isEditingDescription, setIsEditingDescription] = useState(false);
+  const [descriptionValue, setDescriptionValue] = useState(leaf.description ?? "");
+  const descriptionRef = useRef<HTMLTextAreaElement>(null);
 
   const activeEdge = dropTarget && dropTarget.leafId === leaf.id ? dropTarget.edge : null;
   const isSwapTarget = dropTarget?.leafId === leaf.id && dropTarget.edge === null;
@@ -81,12 +87,49 @@ export default function LeafView({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    e.stopPropagation();
     if (e.key === 'Enter') {
       e.preventDefault();
       handleSaveEdit();
     } else if (e.key === 'Escape') {
       e.preventDefault();
       handleCancelEdit();
+    }
+  };
+
+  const handleStartDescription = () => {
+    if (!onDescribe) return;
+    setIsEditingDescription(true);
+    setDescriptionValue(leaf.description ?? "");
+    setTimeout(() => {
+      const field = descriptionRef.current;
+      if (!field) return;
+      field.focus();
+      field.setSelectionRange(field.value.length, field.value.length);
+    }, 0);
+  };
+
+  const handleSaveDescription = () => {
+    const trimmed = descriptionValue.trim();
+    if (trimmed !== (leaf.description ?? "")) {
+      onDescribe?.(trimmed);
+    }
+    setIsEditingDescription(false);
+  };
+
+  const handleCancelDescription = () => {
+    setIsEditingDescription(false);
+    setDescriptionValue(leaf.description ?? "");
+  };
+
+  const handleDescriptionKeyDown = (e: React.KeyboardEvent) => {
+    e.stopPropagation();
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      handleSaveDescription();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      handleCancelDescription();
     }
   };
 
@@ -108,7 +151,7 @@ export default function LeafView({
         // the old HTML5 version excluded the whole .rename-area, which fills the
         // pane, so a rearrange could only ever start from the pane's border.
         if (e.pointerType === "touch") return;
-        if ((e.target as HTMLElement).closest(".gutter-button, [data-grip], button, input")) return;
+        if ((e.target as HTMLElement).closest(".gutter-button, [data-grip], button, input, textarea")) return;
         onRearrangePointerDown(e, leaf.id);
       }}
       onPointerMove={onRearrangePointerMove}
@@ -234,7 +277,7 @@ export default function LeafView({
         </button>
       )}
 
-      <div className="rename-area relative flex flex-1 items-start justify-start overflow-hidden p-1.5 sm:p-3">
+      <div className="rename-area relative flex min-w-0 flex-1 flex-col items-start gap-1 overflow-hidden p-1.5 sm:p-3">
         <span className="relative flex w-full min-w-0 items-baseline gap-1.5 overflow-hidden">
           {/* The pane's identity colour, kept as a legend key rather than a slab fill */}
           <span
@@ -275,6 +318,51 @@ export default function LeafView({
             {Math.round(ratio * 100)}%
           </span>
         </span>
+
+        {onDescribe ? (
+          isEditingDescription ? (
+            <textarea
+              ref={descriptionRef}
+              aria-label={`Description for ${leaf.label}`}
+              placeholder="What is this pane for?"
+              rows={2}
+              maxLength={MAX_DESCRIPTION_LENGTH}
+              value={descriptionValue}
+              onChange={(e) => setDescriptionValue(e.target.value)}
+              onBlur={handleSaveDescription}
+              onKeyDown={handleDescriptionKeyDown}
+              onClick={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="w-full max-w-[240px] resize-none select-text border border-signal bg-well px-1.5 py-1 font-sans text-[11px] leading-snug text-ink outline-none placeholder:text-faint"
+            />
+          ) : leaf.description ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleStartDescription();
+              }}
+              title={`${leaf.description} · click to edit`}
+              aria-label={`Edit description for ${leaf.label}`}
+              className="line-clamp-2 w-full max-w-[260px] text-left font-sans text-[11px] leading-snug text-mute transition-colors duration-150 hover:text-ink"
+            >
+              {leaf.description}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleStartDescription();
+              }}
+              aria-label={`Add description for ${leaf.label}`}
+              title="Describe what this pane is for"
+              className="pane-affordance font-mono text-[10px] uppercase tracking-[0.12em] text-faint opacity-0 transition-all duration-150 hover:text-signal group-hover:opacity-100 group-focus-within:opacity-100"
+            >
+              + describe
+            </button>
+          )
+        ) : null}
       </div>
     </div>
   );

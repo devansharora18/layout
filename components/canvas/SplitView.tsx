@@ -27,6 +27,7 @@ interface SplitViewProps {
   onPaneKeyDown: (e: React.KeyboardEvent<HTMLElement>, leafId: string) => void;
   onResetSplit: (splitId: string) => void;
   onRenameLeaf: (leafId: string, newLabel: string) => void;
+  onDescribeLeaf: (leafId: string, description: string) => void;
   onDeleteLeaf: (leafId: string) => void;
   onSplitLeaf: (leafId: string, orientation: Orientation) => void;
 }
@@ -154,6 +155,7 @@ function RenderNode({ node, ratio, ...rest }: SplitViewProps & { node: NodeModel
         onRearrangePointerUp={rest.onRearrangePointerUp}
         onPaneKeyDown={rest.onPaneKeyDown}
         onRename={(newLabel) => rest.onRenameLeaf(node.id, newLabel)}
+        onDescribe={(description) => rest.onDescribeLeaf(node.id, description)}
         onDelete={() => rest.onDeleteLeaf(node.id)}
         onSplit={(orientation) => rest.onSplitLeaf(node.id, orientation)}
       />

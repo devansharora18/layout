@@ -17,6 +17,7 @@ import {
   resetSplit as resetSplitAction,
   rearrangeLeaves as rearrangeLeavesAction,
   renameLeaf as renameLeafAction,
+  describeLeaf as describeLeafAction,
   removeLeaf as removeLeafAction,
   moveLeafToSplit as moveLeafToSplitAction,
 } from "@/store/layoutSlice";
@@ -227,9 +228,10 @@ export default function Canvas() {
   // the neighbouring pane. HTML5 drag-and-drop had no keyboard path at all.
   const onPaneKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLElement>, leafId: string) => {
+      // Only when the pane itself holds focus — its controls (rename, description,
+      // buttons) keep their own keys.
+      if (e.target !== e.currentTarget) return;
       if (e.key === "Enter" || e.key === " ") {
-        // Only when the pane itself holds focus — its controls keep their own keys.
-        if (e.target !== e.currentTarget) return;
         e.preventDefault();
         dispatch(selectLeafAction(leafId));
         return;
@@ -283,6 +285,9 @@ export default function Canvas() {
             onRearrangePointerUp={onRearrangePointerUp}
             onPaneKeyDown={onPaneKeyDown}
             onRename={(newLabel) => dispatch(renameLeafAction({ leafId: root.id, newLabel }))}
+            onDescribe={(description) =>
+              dispatch(describeLeafAction({ leafId: root.id, description }))
+            }
             onDelete={() => dispatch(removeLeafAction({ leafId: root.id }))}
             onSplit={(orientation) => handleSplit(root.id, orientation)}
           />
@@ -304,6 +309,9 @@ export default function Canvas() {
             onResetSplit={(splitId) => dispatch(resetSplitAction({ splitId }))}
             onResizeSplit={(splitId, sizes) => dispatch(setSplitSizesAction({ splitId, sizes }))}
             onRenameLeaf={(leafId, newLabel) => dispatch(renameLeafAction({ leafId, newLabel }))}
+            onDescribeLeaf={(leafId, description) =>
+              dispatch(describeLeafAction({ leafId, description }))
+            }
             onDeleteLeaf={(leafId) => dispatch(removeLeafAction({ leafId }))}
             onSplitLeaf={handleSplit}
           />
