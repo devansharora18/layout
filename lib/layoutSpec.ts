@@ -8,6 +8,7 @@ import type { LeafNode, NodeModel, Orientation, SplitNode } from "@/store/layout
 
 export const MIN_SIZE = 0.1;
 export const MAX_SIZE = 0.9;
+export const MAX_DESCRIPTION_LENGTH = 200;
 
 const MAX_DEPTH = 12;
 
@@ -63,13 +64,20 @@ export function toDiagram(root: NodeModel): string {
 /* ------------------------------------------------------------- json spec */
 
 export type SpecNode =
-  | { pane: string; ratio?: number }
+  | { pane: string; description?: string; ratio?: number }
   | { direction: Orientation; ratio?: number; children: [SpecNode, SpecNode] };
 
 export function toSpec(node: NodeModel, ratio?: number): SpecNode {
   const share = ratio === undefined ? {} : { ratio: round(ratio) };
 
-  if (node.type === "leaf") return { pane: node.label, ...share };
+  if (node.type === "leaf") {
+    const description = node.description?.trim().slice(0, MAX_DESCRIPTION_LENGTH);
+    return {
+      pane: node.label,
+      ...(description ? { description } : {}),
+      ...share,
+    };
+  }
 
   return {
     direction: node.orientation,
@@ -126,9 +134,25 @@ export function toRatioTable(root: NodeModel): string {
 
 /* --------------------------------------------------------------- prompt */
 
+function describeRegions(root: NodeModel): string[] {
+  const rows: string[] = [];
+  const visit = (node: NodeModel): void => {
+    if (node.type === "leaf") {
+      const description = node.description?.trim();
+      if (description) rows.push(`- ${node.label} — ${description}`);
+      return;
+    }
+    visit(node.children[0]);
+    visit(node.children[1]);
+  };
+  visit(root);
+  return rows;
+}
+
 export function toPrompt(root: NodeModel): string {
   const panes = countPanes(root);
   const depth = treeDepth(root);
+  const regions = describeRegions(root);
 
   return [
     "Implement this page layout as a single self-contained React component.",
@@ -137,6 +161,7 @@ export function toPrompt(root: NodeModel): string {
     "```",
     toDiagram(root),
     "```",
+    ...(regions.length > 0 ? ["", "REGIONS (what each named pane is for)", ...regions] : []),
     "",
     "SPEC (the same tree, machine readable)",
     "```json",
@@ -148,6 +173,9 @@ export function toPrompt(root: NodeModel): string {
     "- `ratio` is a child's share of its parent, always between 0.1 and 0.9. It is proportional,",
     "  never a pixel width, so the layout scales with the viewport.",
     `- ${panes} leaf panes at ${depth} levels. Every leaf must appear in the output.`,
+    ...(regions.length > 0
+      ? ["- Each pane's description says what that region is for; put that content in that pane."]
+      : []),
     "",
     "RULES",
     "1. Keep the nesting order and every ratio exactly as given.",
@@ -167,12 +195,15 @@ export function toSchemaDoc(): string {
   return [
     "The Layout spec is a small JSON tree. A node is one of two shapes:",
     "",
-    '  { "pane": "Sidebar", "ratio": 0.25 }              // a leaf: one named region',
+    '  { "pane": "Sidebar", "description": "Primary navigation and account settings.", "ratio": 0.25 }',
     '  { "direction": "row", "ratio": 0.75, "children": [a, b] }',
     "",
     "`ratio` is the node's share of its parent, between 0.1 and 0.9, omitted on the root.",
     "A split always has exactly two children, so a three-column band is a row whose second",
     "child is another row. Each pair of ratios sums to 1.",
+    "",
+    "`description` is optional prose on a leaf: what that pane is for, at most",
+    `${MAX_DESCRIPTION_LENGTH} characters. It is written for a designer or an agent reading the spec.`,
     "",
     "Example:",
     toJsonSpec(PRESETS[0].build()),
@@ -183,9 +214,15 @@ export function toSchemaDoc(): string {
 
 let seq = 0;
 
-function leaf(label: string): LeafNode {
+function leaf(label: string, description?: string): LeafNode {
   seq += 1;
-  return { id: `wl-${seq}`, type: "leaf", label, color: "#85847e" };
+  return {
+    id: `wl-${seq}`,
+    type: "leaf",
+    label,
+    color: "#85847e",
+    ...(description ? { description } : {}),
+  };
 }
 
 function split(
@@ -211,8 +248,11 @@ export const PRESETS: Preset[] = [
     note: "sidebar · header · main",
     build: () =>
       split("row", [0.22, 0.78], [
-        leaf("Sidebar"),
-        split("col", [0.14, 0.86], [leaf("Header"), leaf("Main")]),
+        leaf("Sidebar", "Primary navigation: product areas, saved views and settings."),
+        split("col", [0.14, 0.86], [
+          leaf("Header", "Page title, search and account controls above the main content."),
+          leaf("Main", "Primary working area for the current page's content."),
+        ]),
       ]),
   },
   {
@@ -221,8 +261,11 @@ export const PRESETS: Preset[] = [
     note: "topbar · content · rail",
     build: () =>
       split("col", [0.12, 0.88], [
-        leaf("Topbar"),
-        split("row", [0.68, 0.32], [leaf("Content"), leaf("Rail")]),
+        leaf("Topbar", "Global header with navigation, search and the account menu."),
+        split("row", [0.68, 0.32], [
+          leaf("Content", "Main dashboard area: KPI cards, charts and recent activity."),
+          leaf("Rail", "Secondary column for filters, alerts or the activity feed."),
+        ]),
       ]),
   },
   {
@@ -231,10 +274,13 @@ export const PRESETS: Preset[] = [
     note: "hero · three columns",
     build: () =>
       split("col", [0.55, 0.45], [
-        leaf("Hero"),
+        leaf("Hero", "Lead story with headline, image and summary."),
         split("row", [0.34, 0.66], [
-          leaf("Col A"),
-          split("row", [0.5, 0.5], [leaf("Col B"), leaf("Col C")]),
+          leaf("Col A", "First story column: feature articles."),
+          split("row", [0.5, 0.5], [
+            leaf("Col B", "Second story column: shorter news items."),
+            leaf("Col C", "Third story column: opinion and latest posts."),
+          ]),
         ]),
       ]),
   },
@@ -242,7 +288,11 @@ export const PRESETS: Preset[] = [
     id: "split-view",
     name: "Split view",
     note: "editor · preview",
-    build: () => split("row", [0.5, 0.5], [leaf("Editor"), leaf("Preview")]),
+    build: () =>
+      split("row", [0.5, 0.5], [
+        leaf("Editor", "Source editor holding the document being edited."),
+        leaf("Preview", "Live rendered output shown beside the editor."),
+      ]),
   },
 ];
 
@@ -284,7 +334,13 @@ function buildNode(value: unknown, isRoot: boolean, depth: number, preset: Prese
   }
 
   if (typeof node.pane === "string" && node.pane.trim()) {
-    return { ...leaf(node.pane.trim().slice(0, 24)), id: `${preset.id}-${seq}` };
+    const built = leaf(node.pane.trim().slice(0, 24));
+    if (node.description !== undefined) {
+      if (typeof node.description !== "string") return "`description` must be text.";
+      const description = node.description.trim().slice(0, MAX_DESCRIPTION_LENGTH);
+      if (description) built.description = description;
+    }
+    return { ...built, id: `${preset.id}-${seq}` };
   }
 
   if (node.direction === "row" || node.direction === "col") {
