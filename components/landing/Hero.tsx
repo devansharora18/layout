@@ -2,8 +2,6 @@ import Link from "next/link";
 import LayoutWorkbench from "./LayoutWorkbench";
 import { MonoLabel, TickRail } from "@/components/ui/sheet";
 
-const REPO = "https://github.com/devansharora18/layout";
-
 const MAPPING = [
   { from: "Split", to: "a flex container — row or column" },
   { from: "Drag", to: "flex-[0.62] on the child, clamped 0.1–0.9" },
@@ -54,14 +52,6 @@ export default function Hero() {
               >
                 Unlayout a screenshot
               </Link>
-              <a
-                href={REPO}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center border border-rule px-4 py-2.5 font-mono text-[12px] uppercase tracking-[0.14em] text-mute transition-colors duration-150 hover:border-rule-2 hover:text-ink"
-              >
-                View source
-              </a>
             </div>
 
             <dl className="grid grid-cols-[4.5rem_1fr] gap-x-4 gap-y-3 border-t border-rule pt-5">

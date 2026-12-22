@@ -240,7 +240,7 @@ export default function UnlayoutWorkbench() {
               </p>
               <Link
                 href="/home"
-                className="inline-flex items-center border border-rule px-3 py-2 font-mono text-[11px] uppercase tracking-[0.14em] text-mute transition-colors duration-150 hover:border-rule-2 hover:text-ink"
+                className="inline-flex min-h-11 items-center border border-rule px-3 py-2 font-mono text-[11px] uppercase tracking-[0.14em] text-mute transition-colors duration-150 hover:border-rule-2 hover:text-ink"
               >
                 Open in builder
               </Link>

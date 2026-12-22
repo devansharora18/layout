@@ -75,7 +75,12 @@ export default function UnlayoutDropzone({
       />
 
       {phase === "analyzing" ? (
-        <div role="status" aria-live="polite" className="flex min-h-[164px] flex-col justify-center gap-4">
+        <div
+          role="status"
+          aria-live="polite"
+          aria-busy="true"
+          className="flex min-h-[164px] flex-col justify-center gap-4"
+        >
           <MonoLabel>Recovering</MonoLabel>
           <p className="font-display text-xl font-bold tracking-[-0.025em] text-ink sm:text-2xl">
             Reading pixels and finding gutters…
@@ -102,10 +107,16 @@ export default function UnlayoutDropzone({
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="primary" size="lg" onClick={() => inputRef.current?.click()}>
+            <Button
+              type="button"
+              variant="primary"
+              size="lg"
+              className="min-h-11"
+              onClick={() => inputRef.current?.click()}
+            >
               {hasResult ? "Replace image" : "Choose image"}
             </Button>
-            <Button type="button" variant="outline" size="lg" onClick={onSample}>
+            <Button type="button" variant="outline" size="lg" className="min-h-11" onClick={onSample}>
               Try the sample
             </Button>
           </div>
