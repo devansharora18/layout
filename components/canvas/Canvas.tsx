@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type React from "react";
 import { useDispatch, useSelector } from "react-redux";
 import {
-  type NodeModel,
+  type BreakpointId,
+  type OverrideBreakpoint,
   type SplitNode,
   type Orientation,
   isLeaf,
@@ -15,6 +16,9 @@ import {
   splitLeafInDirection as splitLeafInDirectionAction,
   setSplitSizes as setSplitSizesAction,
   resetSplit as resetSplitAction,
+  flipSplit as flipSplitAction,
+  toggleLeafHidden as toggleLeafHiddenAction,
+  clearOverrides as clearOverridesAction,
   rearrangeLeaves as rearrangeLeavesAction,
   renameLeaf as renameLeafAction,
   describeLeaf as describeLeafAction,
@@ -23,24 +27,27 @@ import {
 } from "@/store/layoutSlice";
 import type { RootState } from "@/store";
 import { MAX_SIZE, MIN_SIZE } from "@/lib/layoutSpec";
+import {
+  breakpointInfo,
+  countVisibleLeaves,
+  effectiveOrientation,
+  effectiveSizes,
+  isLeafHidden,
+  leavesInOrder,
+} from "@/lib/responsive";
+import BreakpointBar from "./BreakpointBar";
 import SplitView from "./SplitView";
 import LeafView, { type DropTarget, type Edge } from "./LeafView";
 
 /** How close to a pane's edge the pointer must be for a split rather than a swap. */
 const EDGE_THRESHOLD = 60;
 
-/** Leaves in reading order — the sequence the arrow keys walk. */
-function orderedLeafIds(node: NodeModel): string[] {
-  return node.type === "leaf"
-    ? [node.id]
-    : [...orderedLeafIds(node.children[0]), ...orderedLeafIds(node.children[1])];
-}
-
 type DragState =
   | {
       kind: "resize";
       splitId: string;
       pointerId: number;
+      breakpoint: BreakpointId;
       axis: "x" | "y";
       containerSize: number; // width or height depending on axis
       startPos: number; // clientX or clientY
@@ -65,6 +72,7 @@ export default function Canvas() {
 
   // drag state (resize or rearrange)
   const [drag, setDrag] = useState<DragState | null>(null);
+  const [breakpoint, setBreakpoint] = useState<BreakpointId>("base");
 
   // Apply the saved tree after mount. The store deliberately starts from the
   // default so the server output and the first client render agree; reading
@@ -82,10 +90,51 @@ export default function Canvas() {
     dispatch(splitLeafInDirectionAction({ leafId, orientation }));
   }, [dispatch]);
 
+  const changeBreakpoint = useCallback((next: BreakpointId) => {
+    setDrag(null);
+    setBreakpoint(next);
+  }, []);
+
+  const resizeSplit = useCallback(
+    (splitId: string, sizes: [number, number]) => {
+      dispatch(setSplitSizesAction({ splitId, sizes, breakpoint }));
+    },
+    [dispatch, breakpoint]
+  );
+
+  const resetSplit = useCallback(
+    (splitId: string) => {
+      dispatch(resetSplitAction({ splitId, breakpoint }));
+    },
+    [dispatch, breakpoint]
+  );
+
+  const flipSplit = useCallback(
+    (splitId: string) => {
+      dispatch(flipSplitAction({ splitId, breakpoint }));
+    },
+    [dispatch, breakpoint]
+  );
+
+  const toggleLeafHidden = useCallback(
+    (leafId: string) => {
+      dispatch(toggleLeafHiddenAction({ leafId, breakpoint }));
+    },
+    [dispatch, breakpoint]
+  );
+
+  const clearOverrides = useCallback(
+    (target: OverrideBreakpoint) => {
+      dispatch(clearOverridesAction({ breakpoint: target }));
+    },
+    [dispatch]
+  );
+
   // Reset layout
   const reset = useCallback(() => {
     dispatch(resetAction());
     setDrag(null);
+    setBreakpoint("base");
   }, [dispatch]);
 
   // Handle resizing via the gutters. Pointer events (not mouse) so a finger works
@@ -97,28 +146,29 @@ export default function Canvas() {
       const container = splitRefs.current.get(split.id);
       if (!container) return;
       const rect = container.getBoundingClientRect();
-      const axis = split.orientation === "row" ? "x" : "y";
+      const axis = effectiveOrientation(split, breakpoint) === "row" ? "x" : "y";
       setDrag({
         kind: "resize",
         splitId: split.id,
         pointerId: e.pointerId,
+        breakpoint,
         axis,
         containerSize: axis === "x" ? rect.width : rect.height,
         startPos: axis === "x" ? e.clientX : e.clientY,
-        startSizes: [...split.sizes] as [number, number],
+        startSizes: [...effectiveSizes(split, breakpoint)] as [number, number],
       });
     },
-    []
+    [breakpoint]
   );
 
   const onGutterPointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (!drag || drag.kind !== "resize" || e.pointerId !== drag.pointerId) return;
-      const { splitId, axis, containerSize, startPos, startSizes } = drag;
+      const { splitId, breakpoint: target, axis, containerSize, startPos, startSizes } = drag;
       const pos = axis === "x" ? e.clientX : e.clientY;
       const deltaFrac = containerSize > 0 ? (pos - startPos) / containerSize : 0;
       const a = Math.max(MIN_SIZE, Math.min(MAX_SIZE, startSizes[0] + deltaFrac));
-      dispatch(setSplitSizesAction({ splitId, sizes: [a, 1 - a] }));
+      dispatch(setSplitSizesAction({ splitId, sizes: [a, 1 - a], breakpoint: target }));
     },
     [dispatch, drag]
   );
@@ -217,7 +267,7 @@ export default function Canvas() {
           moveLeafToSplitAction({ sourceLeafId, targetLeafId: over.leafId, orientation })
         );
       } else {
-        // Dropped on the body: swap the two panes' labels and colours.
+        // Dropped on the body: swap the two panes' labels, descriptions and colours.
         dispatch(rearrangeLeavesAction({ a: sourceLeafId, b: over.leafId }));
       }
     },
@@ -225,7 +275,7 @@ export default function Canvas() {
   );
 
   // Keyboard equivalent of the centre drop: Enter selects, ← / → trade places with
-  // the neighbouring pane. HTML5 drag-and-drop had no keyboard path at all.
+  // the neighbouring visible pane. HTML5 drag-and-drop had no keyboard path at all.
   const onPaneKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLElement>, leafId: string) => {
       // Only when the pane itself holds focus — its controls (rename, description,
@@ -238,19 +288,35 @@ export default function Canvas() {
       }
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
       e.preventDefault();
-      const order = orderedLeafIds(root);
+      const order = leavesInOrder(root)
+        .filter((leaf) => !isLeafHidden(leaf, breakpoint))
+        .map((leaf) => leaf.id);
       const index = order.indexOf(leafId);
       const neighbour = order[index + (e.key === "ArrowLeft" ? -1 : 1)];
       if (index < 0 || !neighbour) return;
       dispatch(rearrangeLeavesAction({ a: leafId, b: neighbour }));
     },
-    [dispatch, root]
+    [dispatch, root, breakpoint]
   );
+
+  const preview = breakpointInfo(breakpoint);
+  const visibleCount = countVisibleLeaves(root, breakpoint);
 
   // Render
   return (
-    <div className="w-full max-w-5xl h-[80vh] flex flex-col gap-4">
-      <div className="flex-1 relative overflow-hidden border border-rule bg-well select-none">
+    <div className="flex w-full max-w-5xl flex-col gap-3">
+      <BreakpointBar
+        root={root}
+        active={breakpoint}
+        onChange={changeBreakpoint}
+        onToggleLeaf={toggleLeafHidden}
+        onClearOverrides={clearOverrides}
+      />
+
+      <div
+        className="relative mx-auto h-[72vh] min-h-[340px] w-full select-none overflow-hidden border border-rule bg-well"
+        style={{ maxWidth: preview.previewWidth }}
+      >
         {/* Reset — top-right, clear of the pane labels at top-left */}
         <button
           className="absolute right-2 top-2 z-50 inline-flex items-center gap-1.5 border border-rule bg-sheet/90 px-2 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-mute backdrop-blur-sm transition-colors duration-150 hover:border-rule-2 hover:text-ink"
@@ -272,7 +338,13 @@ export default function Canvas() {
           Reset
         </button>
 
-        {isLeaf(root) ? (
+        {visibleCount === 0 ? (
+          <div className="flex h-full items-center justify-center p-6 text-center">
+            <p className="max-w-[36ch] text-sm leading-relaxed text-mute">
+              Every pane is hidden at {breakpoint}. Show one from the pane strip above.
+            </p>
+          </div>
+        ) : isLeaf(root) ? (
           <LeafView
             leaf={root}
             ratio={1}
@@ -294,6 +366,7 @@ export default function Canvas() {
         ) : (
           <SplitView
             split={root as SplitNode}
+            breakpoint={breakpoint}
             selectedLeafId={selectedLeafId}
             onSelectLeaf={(id) => dispatch(selectLeafAction(id))}
             onGutterPointerDown={onGutterPointerDown}
@@ -306,8 +379,9 @@ export default function Canvas() {
             onPaneKeyDown={onPaneKeyDown}
             dragSourceId={drag?.kind === "rearrange" ? drag.sourceLeafId : null}
             dropTarget={drag?.kind === "rearrange" ? drag.over : null}
-            onResetSplit={(splitId) => dispatch(resetSplitAction({ splitId }))}
-            onResizeSplit={(splitId, sizes) => dispatch(setSplitSizesAction({ splitId, sizes }))}
+            onResetSplit={resetSplit}
+            onResizeSplit={resizeSplit}
+            onFlipSplit={flipSplit}
             onRenameLeaf={(leafId, newLabel) => dispatch(renameLeafAction({ leafId, newLabel }))}
             onDescribeLeaf={(leafId, description) =>
               dispatch(describeLeafAction({ leafId, description }))
