@@ -17,59 +17,65 @@ const ROWS: Row[] = [
   {
     index: "02",
     name: "Resize",
-    detail: "Drag any divider, or focus it and press an arrow key. Ratios clamp at 0.1–0.9 and the generated code updates as you move.",
+    detail: "Drag any divider, or focus it and press an arrow key. At Base it changes every width; at sm / md / lg it creates an override for that breakpoint. Ratios clamp at 0.1–0.9 and the code updates as you move.",
   },
   {
     index: "03",
     name: "Reset a split",
-    detail: "Double-click a divider — or press Home on it — to snap that pair back to 50/50.",
+    detail: "Double-click a divider — or press Home on it — to snap that pair back to 50/50. At an override breakpoint it clears that breakpoint's ratio so the value inherits again.",
   },
   {
     index: "04",
+    name: "Breakpoints",
+    detail: "Design mobile-first: switch Base (390), sm (640), md (768) or lg (1024) and preview the real width. Override a split's direction (row ↔ column), its ratios or a pane's visibility; overrides cascade upward and export as Tailwind prefixes or CSS media queries.",
+    tag: "New",
+  },
+  {
+    index: "05",
     name: "Rearrange",
     detail: "Drag one pane onto another to swap their labels, descriptions and colours without restructuring the tree.",
   },
   {
-    index: "05",
+    index: "06",
     name: "Describe",
     detail: "Give each pane a short name and a one-line description of what it is for. Both ride into the JSON spec and the LLM prompt, so an agent fills every region with the right content instead of guessing from a label.",
     tag: "New",
   },
   {
-    index: "06",
+    index: "07",
     name: "Delete",
     detail: "Removing a pane collapses its parent split. The root pane is the layout itself, so it stays.",
   },
   {
-    index: "07",
-    name: "Export JSX + Tailwind",
-    detail: "Flex markup with a flex-[ratio] on every child, written as a component you can drop in.",
-  },
-  {
     index: "08",
-    name: "Export HTML + CSS",
-    detail: "Generated class names with proportional flex values, for when Tailwind isn't the target.",
+    name: "Export JSX + Tailwind",
+    detail: "Flex markup with a flex-[ratio] on every child and sm: / md: / lg: prefixes for direction, ratios and visibility overrides — a component you can drop in.",
   },
   {
     index: "09",
-    name: "JSON spec",
-    detail: "The tree itself: small, ordered, and re-importable. Fits in a Slack message or an issue.",
-    tag: "New",
+    name: "Export HTML + CSS",
+    detail: "Generated class names, a stylesheet and min-width media queries, for when Tailwind isn't the target.",
   },
   {
     index: "10",
-    name: "LLM prompt",
-    detail: "The tree plus the rules for reading it, addressed to a coding agent — so it builds what you drew, not what it guessed.",
+    name: "JSON spec",
+    detail: "The tree itself, including responsive overrides: small, ordered, and re-importable. Fits in a Slack message or an issue.",
     tag: "New",
   },
   {
     index: "11",
+    name: "LLM prompt",
+    detail: "The tree plus the rules for reading it and its breakpoint overrides, addressed to a coding agent — so it builds what you drew, not what it guessed.",
+    tag: "New",
+  },
+  {
+    index: "12",
     name: "Import a spec",
     detail: "Paste any spec back into the canvas and it rebuilds. Malformed input is rejected with the reason, never half-applied.",
     tag: "New",
   },
   {
-    index: "12",
+    index: "13",
     name: "Persistence",
     detail: "The tree is kept in localStorage, so a refresh, a crash or a closed tab doesn't lose the layout.",
   },
@@ -82,7 +88,7 @@ export default function SpecSheet() {
         <SectionHead
           index="/ 01"
           title="What it does"
-          note="Twelve things, in the order you'd reach for them. Everything below runs in the browser."
+          note="Thirteen things, in the order you'd reach for them. Everything below runs in the browser."
         />
 
         <ul className="mt-2">
@@ -111,8 +117,8 @@ export default function SpecSheet() {
 
         <div className="mt-8 flex flex-col gap-4 sm:flex-row sm:items-center">
           <p className="max-w-[54ch] text-sm leading-relaxed text-mute">
-            Ratios are proportional, never pixel widths — that is the whole reason one tree holds
-            up from 360px to 1440px without a media query.
+            Ratios stay proportional at every width, and breakpoint overrides compile to Tailwind
+            prefixes or CSS media queries — one tree from 360px to 1440px.
           </p>
           <Link
             href="/home"

@@ -26,8 +26,8 @@ export default function Home() {
               Builder
             </h1>
             <p className="ml-auto hidden max-w-[42ch] text-sm leading-relaxed text-mute lg:block">
-              Split a pane, drag the ratios, copy the output. Every format on this page is
-              generated from the one binary tree you see above.
+              Split a pane, drag the ratios at Base, override sm / md / lg, copy the output.
+              Every format on this page is generated from the one binary tree above.
             </p>
           </div>
 

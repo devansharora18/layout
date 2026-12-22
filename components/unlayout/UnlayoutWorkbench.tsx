@@ -17,7 +17,7 @@ import UnlayoutDropzone from "./UnlayoutDropzone";
 const STEPS = [
   { label: "Scan", detail: "Every row and column is checked for a flat band that matches the page background." },
   { label: "Cut", detail: "Full-span gutters split the region in two; both children keep their exact pixel ratio." },
-  { label: "Edit", detail: "The tree lands in the builder canvas — drag gutters, split panes, rename, export." },
+  { label: "Edit", detail: "The tree lands in the builder canvas — drag, describe, override at sm/md/lg, export." },
 ];
 
 type Phase = "idle" | "analyzing" | "ready";
