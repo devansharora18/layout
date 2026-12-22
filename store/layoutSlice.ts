@@ -49,12 +49,10 @@ function randomColor() {
 
 export const LAYOUT_PERSIST_KEY = "layout-state-v1";
 
-function validateState(obj: any): obj is LayoutState {
-  if (!obj) return false;
-  if (typeof obj !== "object") return false;
-  if (!obj.root) return false;
-  if (!("idSeq" in obj) || !("splitSeq" in obj)) return false;
-  return true;
+function validateState(obj: unknown): obj is LayoutState {
+  if (!obj || typeof obj !== "object") return false;
+  const record = obj as Record<string, unknown>;
+  return Boolean(record.root) && "idSeq" in record && "splitSeq" in record;
 }
 
 /**
@@ -70,7 +68,7 @@ export function readPersistedLayout(): LayoutState | undefined {
     if (!raw) return undefined;
     const parsed = JSON.parse(raw);
     if (validateState(parsed)) return parsed;
-  } catch (e) {
+  } catch {
     // ignore corrupt data
     console.warn("Ignoring corrupted layout state in localStorage");
   }

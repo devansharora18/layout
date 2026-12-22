@@ -1,16 +1,15 @@
-import { configureStore } from "@reduxjs/toolkit";
-import layout from "./layoutSlice";
-import { LAYOUT_PERSIST_KEY } from "./layoutSlice";
+import { configureStore, type Middleware } from "@reduxjs/toolkit";
+import layout, { LAYOUT_PERSIST_KEY, type LayoutState } from "./layoutSlice";
 
-const persistMiddleware = (storeAPI: any) => (next: any) => (action: any) => {
+const persistMiddleware: Middleware = (storeAPI) => (next) => (action) => {
   const result = next(action);
   try {
     if (typeof window !== "undefined") {
-      const state = storeAPI.getState();
-      const toPersist = state.layout;
-      window.localStorage.setItem(LAYOUT_PERSIST_KEY, JSON.stringify(toPersist));
+      const state = storeAPI.getState() as { layout: LayoutState };
+      window.localStorage.setItem(LAYOUT_PERSIST_KEY, JSON.stringify(state.layout));
     }
-  } catch (e) {
+  } catch {
+    /* private mode or quota: the tree still works for this session */
   }
   return result;
 };
