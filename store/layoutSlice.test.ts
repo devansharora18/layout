@@ -4,9 +4,12 @@ import reducer, {
   clearOverrides,
   describeLeaf,
   flipSplit,
+  hydrate,
+  reset,
   loadTree,
   rearrangeLeaves,
   resetSplit,
+  setBreakpoint,
   setSplitSizes,
   splitSelected,
   toggleLeafHidden,
@@ -311,5 +314,47 @@ describe("responsive actions", () => {
     });
     expect(leafById(state.root, "leaf-2")).toMatchObject({ label: "Pane 1" });
     expect(leafById(state.root, "leaf-2")).not.toHaveProperty("hidden");
+  });
+});
+
+describe("active breakpoint", () => {
+  it("defaults to base and switches with setBreakpoint", () => {
+    let state = freshState();
+    expect(state.activeBreakpoint).toBe("base");
+    state = reducer(state, setBreakpoint("md"));
+    expect(state.activeBreakpoint).toBe("md");
+
+    // Runtime junk is ignored.
+    state = reducer(state, setBreakpoint("xl" as never));
+    expect(state.activeBreakpoint).toBe("md");
+  });
+
+  it("reset returns the active breakpoint to base", () => {
+    let state = reducer(freshState(), setBreakpoint("lg"));
+    state = reducer(state, reset());
+    expect(state.activeBreakpoint).toBe("base");
+  });
+
+  it("loadTree can select the breakpoint a recovered tree belongs to", () => {
+    const state = reducer(
+      freshState(),
+      loadTree({ root: TREE, idSeq: 4, splitSeq: 3, breakpoint: "lg" })
+    );
+    expect(state.activeBreakpoint).toBe("lg");
+
+    const fallback = reducer(
+      freshState(),
+      loadTree({ root: TREE, idSeq: 4, splitSeq: 3, breakpoint: undefined })
+    );
+    expect(fallback.activeBreakpoint).toBe("base");
+  });
+
+  it("hydrate restores a saved breakpoint and defaults old saves to base", () => {
+    const saved = reducer(freshState(), setBreakpoint("sm"));
+    let state = reducer(freshState(), hydrate({ ...saved, activeBreakpoint: "lg" }));
+    expect(state.activeBreakpoint).toBe("lg");
+
+    state = reducer(freshState(), hydrate({ ...saved, activeBreakpoint: undefined as never }));
+    expect(state.activeBreakpoint).toBe("base");
   });
 });
