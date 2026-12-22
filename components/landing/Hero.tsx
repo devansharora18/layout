@@ -48,6 +48,12 @@ export default function Hero() {
                   <path d="M2.5 8h11M9.5 4l4 4-4 4" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
               </Link>
+              <Link
+                href="/unlayout"
+                className="inline-flex items-center border border-rule px-4 py-2.5 font-mono text-[12px] uppercase tracking-[0.14em] text-mute transition-colors duration-150 hover:border-rule-2 hover:text-ink"
+              >
+                Unlayout a screenshot
+              </Link>
               <a
                 href={REPO}
                 target="_blank"

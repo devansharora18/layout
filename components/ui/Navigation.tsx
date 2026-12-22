@@ -7,6 +7,7 @@ import { useState } from "react";
 const NAV = [
   { href: "/", label: "Home" },
   { href: "/home", label: "Builder" },
+  { href: "/unlayout", label: "Unlayout" },
 ];
 
 const REPO = "https://github.com/devansharora18/layout";

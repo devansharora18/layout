@@ -101,6 +101,13 @@ export default function SiteHeader() {
             )}
           </button>
 
+          <Link
+            href="/unlayout"
+            className="hidden h-8 items-center border border-rule px-3 font-mono text-[11px] uppercase tracking-[0.14em] text-mute transition-colors duration-150 hover:border-rule-2 hover:text-ink sm:inline-flex"
+          >
+            Unlayout
+          </Link>
+
           <a
             href={REPO}
             target="_blank"
@@ -157,6 +164,15 @@ export default function SiteHeader() {
                 </a>
               </li>
             ))}
+            <li>
+              <Link
+                href="/unlayout"
+                onClick={() => setOpen(false)}
+                className="block py-1.5 font-mono text-[12px] uppercase tracking-[0.16em] text-signal transition-opacity duration-150 hover:opacity-80"
+              >
+                Unlayout
+              </Link>
+            </li>
           </ul>
         </nav>
       ) : null}
