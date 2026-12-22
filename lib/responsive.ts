@@ -33,6 +33,18 @@ export function isOverrideBreakpoint(value: string): value is OverrideBreakpoint
   return value === "sm" || value === "md" || value === "lg";
 }
 
+export function isBreakpointId(value: unknown): value is BreakpointId {
+  return value === "base" || value === "sm" || value === "md" || value === "lg";
+}
+
+/** CSS viewport width → Tailwind breakpoint (mobile-first min-widths). */
+export function breakpointForWidth(cssWidth: number): BreakpointId {
+  if (cssWidth >= 1024) return "lg";
+  if (cssWidth >= 768) return "md";
+  if (cssWidth >= 640) return "sm";
+  return "base";
+}
+
 export function breakpointInfo(id: BreakpointId): BreakpointInfo {
   return BREAKPOINTS.find((breakpoint) => breakpoint.id === id) ?? BREAKPOINTS[0];
 }
@@ -138,4 +150,93 @@ export function treeHasResponsiveRules(root: NodeModel): boolean {
     treeHasResponsiveRules(root.children[0]) ||
     treeHasResponsiveRules(root.children[1])
   );
+}
+
+/* ------------------------------------------- screenshot breakpoint guess */
+
+export interface ScreenshotMatch {
+  /** Breakpoint bucket for the capture's estimated CSS viewport width. */
+  breakpoint: BreakpointId;
+  /** Estimated CSS px width after guessing device pixel ratio. */
+  cssWidth: number;
+  /** Guessed device pixel ratio (1–3). */
+  scale: number;
+  formFactor: "phone" | "tablet" | "desktop";
+}
+
+/**
+ * Best-effort viewport inference from a screenshot's pixel dimensions.
+ * Desktop/laptop captures are treated as 1× CSS width (1× and Retina are both
+ * ≥1024); portrait tablet ratios above 1024 px are treated as 2× captures;
+ * tall phone ratios estimate a DPR from a ~390 px CSS target; sideways phone
+ * captures (≥2:1, small enough) are treated as ~3×. It is a heuristic — the
+ * user can always switch breakpoint tabs after loading.
+ */
+export function inferScreenshotBreakpoint(width: number, height: number): ScreenshotMatch {
+  const w = Math.max(1, Math.round(width));
+  const h = Math.max(1, Math.round(height));
+  const aspect = w / h;
+
+  let scale = 1;
+  let formFactor: ScreenshotMatch["formFactor"];
+
+  if (w >= h) {
+    if (aspect >= 2 && w <= 2900 && h <= 1250) {
+      scale = 3;
+      formFactor = "phone";
+    } else {
+      formFactor = "desktop";
+    }
+  } else if (aspect >= 0.62) {
+    scale = w > 1024 ? 2 : 1;
+    formFactor = "tablet";
+  } else {
+    scale = Math.min(3, Math.max(1, Math.round(w / 390)));
+    formFactor = "phone";
+  }
+
+  const cssWidth = Math.round(w / scale);
+  return { breakpoint: breakpointForWidth(cssWidth), cssWidth, scale, formFactor };
+}
+
+export function formatScreenshotMatch(match: ScreenshotMatch): string {
+  const form =
+    match.formFactor === "phone"
+      ? "Phone"
+      : match.formFactor === "tablet"
+        ? "Tablet"
+        : "Desktop";
+  return `${form} capture · ~${match.cssWidth}px → ${match.breakpoint}`;
+}
+
+/**
+ * A recovered screenshot is one viewport's layout. Keep its captured direction
+ * at the detected breakpoint (and wider, via the cascade) and give Base a
+ * stacked fallback, so the loaded tree is responsive before any edits.
+ */
+export function applyRecoveredBreakpoint(
+  root: NodeModel,
+  breakpoint: BreakpointId
+): NodeModel {
+  if (breakpoint === "base") return root;
+
+  const visit = (node: NodeModel): NodeModel => {
+    if (node.type === "leaf") return node;
+    const children: [NodeModel, NodeModel] = [
+      visit(node.children[0]),
+      visit(node.children[1]),
+    ];
+    if (node.orientation !== "row") return { ...node, children };
+    return {
+      ...node,
+      orientation: "col",
+      responsive: {
+        ...node.responsive,
+        [breakpoint]: { ...node.responsive?.[breakpoint], orientation: "row" },
+      },
+      children,
+    };
+  };
+
+  return visit(root);
 }
