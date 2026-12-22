@@ -4,12 +4,12 @@
 
 | Name | Value |
 |---|---|
-| `ANALYSIS_MAX_SIDE` | `320` px (longest side of the analysis image; smaller images are not upscaled) |
+| `ANALYSIS_MAX_SIDE` | `480` px (longest side of the analysis image; smaller images are not upscaled) |
 | `MIN_GUTTER` | `2` analysis px |
 | `MIN_PANE_FRAC` | `0.04` (each side of a split ≥ 4% of the region along the cut axis, min 6 px) |
 | `MAX_PANES` | `16` leaves |
 | `MAX_DEPTH` | `8` split levels below the root |
-| `BG_TOLERANCE` | `24` max per-channel difference (0–255) to a background candidate |
+| `BG_TOLERANCE` | `8` max per-channel difference (0–255) to a background candidate |
 | `BG_BORDER_WIDTH` | `2` px outer ring sample |
 | `BG_TOP_COLORS` | `2` dominant quantized border colours, bucket `16` levels/channel, min `3%` of opaque border pixels |
 | `ALPHA_BACKGROUND` | alpha `< 32` counts as background |
@@ -27,7 +27,7 @@
    - Walk the outer 2 px ring of opaque pixels (`alpha >= 32`).
    - Quantize to 4-bit/channel buckets; take the top 2 buckets with count ≥ 3%
      of opaque border pixels; candidate colour = mean RGB of that bucket.
-   - `clear(pixel) = alpha < 32 || max(|r-cr|,|g-cg|,|b-cb|) <= 24` for any
+   - `clear(pixel) = alpha < 32 || max(|r-cr|,|g-cg|,|b-cb|) <= 8` for any
      candidate.
 2. **Region search** (`rect = {x, y, w, h}`, half-open bounds)
    - For `orientation: "row"` (vertical cut): mark column `x` clear iff every
@@ -73,7 +73,7 @@
    following split gets a unique id; ignores nothing/invalid not applicable).
    Commit.
 5. Browser image helpers: `lib/unlayoutImage.ts` (validate file: type, empty,
-   10 MB; decode via `createImageBitmap` + canvas to ≤320 px; min 16 px;
+   10 MB; decode via `createImageBitmap` + canvas to ≤480 px; min 16 px;
    user-facing errors) + `lib/unlayoutSample.ts` (draws a 1440×900 mock
    dashboard, returns PNG Blob). Commit.
 6. UI components:
