@@ -1,0 +1,139 @@
+# Decisions — Unlayout spike
+
+Assumptions and decisions made while building the Unlayout spike, in the order
+they mattered.
+
+## Scope
+
+- **In scope:** screenshot → deterministic split tree → existing canvas →
+  existing exports; new `/unlayout` route; navigation links from the builder
+  and landing page; unit tests; docs.
+- **Out of scope:** URL fetching, browser extension / bookmarklet, DOM
+  bounding-box extraction, OCR, LLM calls, accounts, server storage, binary
+  sample assets. None of these are stubbed in code.
+- The repo was snapshotted first (`chore: snapshot pre-existing workspace
+  changes`) so pre-existing uncommitted work and agent skills stayed intact
+  and separate from this feature.
+
+## Algorithm (`lib/unlayout.ts`)
+
+- **Deterministic guillotine slicing, not ML.** A gutter must be a narrow,
+  flat, full-span band matching a colour on the image's outer border (the page
+  background). The cut is the band centre; recursion on both halves is the
+  tree. Rejected alternative: per-pixel "close to background" masks with
+  content colours merged runs across colours and broke layouts whose border
+  contained panel colours; flat-run bands grouped by colour avoid that.
+- **Flatness, not gradients.** A line is flat when all its opaque pixels are
+  within 8/channel of each other (and it does not mix transparent and opaque
+  pixels). This deliberately excludes subtle gradients, noise and textures;
+  UI copy states the limitation instead of guessing.
+- **Background candidates** are the top 2 quantized colours (6 bits/channel to
+  separate near-white surfaces) on the outer 2 px ring with ≥ 3% of opaque
+  border pixels. Tolerance to match a gutter band: 4/channel. Transparent
+  bands count as background even when no border colour exists.
+- **Limits chosen for a 640 px analysis image:** min gutter 4 px, max gutter
+  12% of the region axis (never below 4 px), min pane 4% of the region axis
+  with an 8 px floor, 16 panes, depth 8. A 1440 px screenshot is scaled by
+  0.444, so a 16 px gutter is ~7 px before anti-aliasing trims edges; a 4 px
+  minimum distinguishes it from text line gaps (~2–3 px).
+- **Tie-breaking is fixed:** longest qualifying run; ties → nearest region
+  centre → earliest start. Orientation: larger best run; ties → cut ratio
+  closer to 0.5; remaining tie → `row`. This keeps results deterministic
+  across runs and platforms.
+- **Pane cap** collapses the deepest split (post-order, last) until leaf count
+  ≤ 16, and reports `hitPaneLimit`. Structural cuts survive; detail drops.
+- **Ratios are clamped** to the builder invariant `MIN_SIZE = 0.1`,
+  `MAX_SIZE = 0.9` (from `lib/layoutSpec.ts`) and rounded to 3 decimals with
+  siblings summing to 1. A 6% banner in a screenshot therefore becomes 10% on
+  the canvas — the builder contract wins over exact pixels.
+- **Names and ids:** panes are labelled `Pane 1..N` in reading order (first
+  child before second) and coloured from the builder palette (mirrored as
+  `PANE_COLORS`, guarded by a test). Ids are `leaf-1..N` / `split-1..M`;
+  counters returned are `N+1` / `M+1` so a later builder split cannot collide.
+- **`MIN_IMAGE_SIDE = 16`** is enforced only in the browser decode helper;
+  the pure core accepts any positive dimensions so tests can use small
+  fixtures.
+- **Analysis resolution 640 px** was chosen after 480 px eroded narrow
+  gutters below a reliable threshold under anti-aliased downscaling; cost is
+  still trivial (~0.25 MP per screenshot, synchronous scan in a few ms).
+
+## State and persistence
+
+- Added `loadTree({ root, idSeq, splitSeq })` to `layoutSlice` instead of
+  synthesising a full `LayoutState` and calling `hydrate`. It also selects the
+  first leaf and resets `nextOrientation` to `row`.
+- The existing persistence middleware saves on every action. Loading a
+  recovered tree therefore **overwrites the saved builder layout** — treated
+  as an intentional handoff ("the recovered tree is now the saved builder
+  layout"), and stated in the UI next to the "Open in builder" link.
+- The `/unlayout` page only mounts `Canvas` + `CodeOutput` after a recovery in
+  this session; a fresh visit is a clean drop page rather than an unrelated
+  saved tree.
+
+## Browser behaviour and error handling
+
+- Files are validated before decode: MIME must be PNG/JPEG/WebP (or an empty
+  MIME with a matching extension), non-empty, ≤ 10 MB. Messages say what
+  happened and what to do.
+- Decoding uses `createImageBitmap` + a 2D canvas downscaled to ≤ 640 px
+  longest side, then `getImageData`. No upload, no fetch, no cross-origin
+  canvas taint.
+- Errors from decode (corrupt image, too small, canvas unavailable) are shown
+  in a `role="alert"` paragraph inside the dropzone; an existing result is
+  kept rather than cleared.
+- Async runs carry a request id; a slower earlier run cannot overwrite a newer
+  one. Preview `blob:` URLs are revoked when replaced and on unmount.
+- All three inputs (drop, file picker, sample) funnel through `handleFile` or
+  the same `run` path. Clipboard paste listens on `window`, ignores events
+  from inputs/textareas/contenteditable, and reads the first image file item.
+- The sample is drawn at runtime (1440 × 900 canvas → PNG blob) rather than
+  committing a binary fixture, so it costs no asset and matches the current
+  palette.
+- After a successful recovery the page scrolls the result into view; with
+  `prefers-reduced-motion: reduce` it jumps instead of smooth-scrolling.
+
+## UI
+
+Theme contract (house material, intentionally reused — sibling tool page):
+
+```
+Theme:       drafting-sheet ink (same material as /home)
+Because:     Unlayout is a second workbench on the existing builder surface
+Job:         drop a screenshot, get an editable tree and clean code
+Ends on:     the editable canvas + generated code (exports live here)
+Skeleton:    asymmetric split (headline + numbered steps / dropzone) → diptych
+             (screenshot with cut overlay / stats + tree) → canvas → code output
+Type:        Bricolage Grotesque / IBM Plex Sans / IBM Plex Mono
+Palette:     ink surfaces, one signal orange, hairline rules
+Signature:   orange cut lines + numbered pane tags over the source screenshot
+Not doing:   centered hero, gradient blobs, three feature cards, invented stats
+```
+
+- The file input is a hidden programmatic proxy (`aria-hidden`, `tabIndex=-1`)
+  driven by a real "Choose image"/"Replace image" button; drag/drop and paste
+  are enhancements, not the only path.
+- Overlay lines and pane numbers are `aria-hidden`; counts, tree diagram and
+  notices are real text. Stats use a `<dl>`, notices are visible prose.
+- New primary buttons get `min-h-11` (44 px); existing builder controls keep
+  the house compact sizing.
+- Copy mentions the honest limits (flat background, textures/gradients,
+  overlap/full-bleed, 16-pane cap) instead of promising universal recovery.
+
+## Tooling and tests
+
+- Vitest 4.1.12 chosen because Vitest 5 requires `@types/node` ≥ 22 while this
+  repo pins `@types/node` 20; installed with `--legacy-peer-deps` because the
+  npm 10 arborist peer resolver failed on the existing lockfile. Config is
+  `vitest.config.mts` to avoid the ESM-in-CJS config warning.
+- Tests cover the pure core (blank image, columns, rows, nested dashboard,
+  outer padding, min gutter, noise inside/beyond tolerance, transparent band,
+  near-background rejection, pane cap + partition invariant, determinism +
+  immutability, malformed input, constant alignment, conversion/clamping/ids,
+  spec round-trip) and the store `loadTree` action (selection, counters,
+  palette sync).
+- Browser flow (sample, PNG upload, keyboard resize, error paths, single-pane
+  notice, persistence, 360/768/1440 overflow, console errors) is verified
+  with Playwright from the environment, not committed as a dependency.
+- Pre-existing lint errors in `store/index.ts` and `store/layoutSlice.ts` were
+  fixed so `npm run lint` is clean; the store middleware is now typed with
+  Redux's `Middleware` and `validateState` takes `unknown`.
