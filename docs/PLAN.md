@@ -4,15 +4,17 @@
 
 | Name | Value |
 |---|---|
-| `ANALYSIS_MAX_SIDE` | `480` px (longest side of the analysis image; smaller images are not upscaled) |
-| `MIN_GUTTER` | `2` analysis px |
-| `MIN_PANE_FRAC` | `0.04` (each side of a split ≥ 4% of the region along the cut axis, min 6 px) |
+| `ANALYSIS_MAX_SIDE` | `640` px (longest side of the analysis image; smaller images are not upscaled) |
+| `FLAT_TOLERANCE` | `8` max per-channel spread for a line to count as flat / one band |
+| `BG_TOLERANCE` | `4` max per-channel distance between a flat band and a border colour |
+| `BG_BORDER_WIDTH` | `2` px outer ring sample |
+| `BG_BORDER_TOP_COLORS` | `2` dominant border colours, 6 bits/channel buckets, min `3%` of opaque border pixels |
+| `MIN_GUTTER` | `4` analysis px |
+| `MAX_GUTTER_FRAC` | `0.12` of the region along the cut axis (at least `MIN_GUTTER`) |
+| `MIN_PANE_FRAC` | `0.04` of the region along the cut axis, absolute min `8` px |
 | `MAX_PANES` | `16` leaves |
 | `MAX_DEPTH` | `8` split levels below the root |
-| `BG_TOLERANCE` | `8` max per-channel difference (0–255) to a background candidate |
-| `BG_BORDER_WIDTH` | `2` px outer ring sample |
-| `BG_TOP_COLORS` | `2` dominant quantized border colours, bucket `16` levels/channel, min `3%` of opaque border pixels |
-| `ALPHA_BACKGROUND` | alpha `< 32` counts as background |
+| `ALPHA_BACKGROUND` | alpha `< 32` counts as transparent |
 | `MIN_IMAGE_SIDE` | `16` px (reject smaller) |
 | `MAX_FILE_BYTES` | `10 * 1024 * 1024` (10 MB) |
 | accepted MIME | `image/png`, `image/jpeg`, `image/webp` |
@@ -25,35 +27,35 @@
 
 1. **Background candidates**
    - Walk the outer 2 px ring of opaque pixels (`alpha >= 32`).
-   - Quantize to 4-bit/channel buckets; take the top 2 buckets with count ≥ 3%
-     of opaque border pixels; candidate colour = mean RGB of that bucket.
-   - `clear(pixel) = alpha < 32 || max(|r-cr|,|g-cg|,|b-cb|) <= 8` for any
-     candidate.
-2. **Region search** (`rect = {x, y, w, h}`, half-open bounds)
-   - For `orientation: "row"` (vertical cut): mark column `x` clear iff every
-     pixel in the region's column is clear. Find maximal runs of clear columns.
-   - For `orientation: "col"` (horizontal cut): same over rows.
-   - A run qualifies when: `runLength >= MIN_GUTTER`, distance from region edge
-     to run start ≥ `minPane`, distance from run end to region edge ≥
-     `minPane`, where `minPane = max(6, round(axisLength * 0.04))`. Edge runs
-     are ignored (outer padding is not a pane).
-   - Best run per orientation: longest run; ties → run whose centre is closest
-     to the region centre; remaining ties → earliest.
-   - Choose orientation: larger best run length; tie → the cut yielding a ratio
-     closer to 0.5; remaining tie → `"row"`.
-   - Cut at the run centre (rounded); first child = `[start, cut)`, second =
-     `[cut, end)`. Record `ratio = firstAxisSize / totalAxisSize` (exact, 4 dp).
-     Recurse on both children with `depth + 1`.
-   - Stop when no qualifying run or `depth >= MAX_DEPTH`.
-3. **Pane cap** — compute leaf count; while leaf count > `MAX_PANES`, replace
-   the deepest split (post-order, last) with a pane covering its rect; set
-   `hitPaneLimit = true`. Recompute on the final tree.
-4. **Finalise** — assign pane indices in reading order, collect gutter lines
-   for the overlay:
+   - Quantize to 6 bits/channel buckets; keep the top 2 buckets with count
+     ≥ 3% of opaque border pixels; candidate colour = mean RGB of the bucket.
+   - A flat band is background only if its mean colour is within
+     `BG_TOLERANCE` (4) per channel of a candidate, or it is transparent.
+2. **Flat-run projection** (`rect = {x, y, w, h}`, half-open bounds)
+   - For `orientation: "row"` (vertical cut), scan columns: a column is flat
+     when all its opaque pixels have channel spread ≤ 8 (no transparent/opaque
+     mix); its colour is the column mean.
+   - Consecutive flat columns whose mean colour stays within 8 of the run's
+     anchor colour merge into one run. Same over rows for `"col"`.
+3. **Qualification** — a run is a gutter when:
+   - length ≥ `MIN_GUTTER` (4) and ≤ `max(4, round(axisLength * 0.12))`;
+   - distance from each region edge to the run ≥
+     `minPane = max(8, round(axisLength * 0.04))` (edge runs are outer padding,
+     not panes);
+   - its colour matches a background candidate (or is transparent).
+   - Best run per orientation: longest; ties → centre closest to region
+     centre; remaining ties → earliest start.
+4. **Cut choice** — orientation with the larger best run length; tie → cut
+   ratio closer to 0.5; remaining tie → `"row"`. Cut at the rounded run
+   centre; first child = `[start, cut)`, second = `[cut, end)`. Recurse with
+   `depth + 1` until no qualifying run or `depth >= MAX_DEPTH`.
+5. **Pane cap** — while leaf count > `MAX_PANES`, replace the deepest split
+   (post-order, last) with a pane covering its rect; set `hitPaneLimit = true`.
+6. **Finalise** — assign pane indices in reading order, collect gutter lines:
    - `row` split → `{ orientation: "row", at: cut, start: splitRect.y, end: splitRect.y + h }`
    - `col` split → `{ orientation: "col", at: cut, start: splitRect.x, end: splitRect.x + w }`
-   - `RecoveredLayout = { root, width, height, panes, depth, hitPaneLimit, gutters }`.
-5. **Convert to builder tree** — `toLayoutTree(recovered)`:
+   - `RecoveredLayout = { root, width, height, panes, splits, depth, gutters, hitPaneLimit }`.
+7. **Convert to builder tree** — `toLayoutTree(recovered)`:
    - pane → `{ id: "leaf-i", type: "leaf", label: "Pane i", color }`
    - split → `{ id: "split-i", type: "split", orientation, sizes: [a, 1-a], children }`
    - `a = clamp(round(ratio, 3), 0.1, 0.9)`, `b = round(1 - a, 3)`.
@@ -73,7 +75,7 @@
    following split gets a unique id; ignores nothing/invalid not applicable).
    Commit.
 5. Browser image helpers: `lib/unlayoutImage.ts` (validate file: type, empty,
-   10 MB; decode via `createImageBitmap` + canvas to ≤480 px; min 16 px;
+   10 MB; decode via `createImageBitmap` + canvas to ≤640 px; min 16 px;
    user-facing errors) + `lib/unlayoutSample.ts` (draws a 1440×900 mock
    dashboard, returns PNG Blob). Commit.
 6. UI components:

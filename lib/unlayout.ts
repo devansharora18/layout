@@ -4,9 +4,10 @@ import type { LeafNode, NodeModel, Orientation, SplitNode } from "@/store/layout
  * Unlayout's core: recover a flex split tree from a screenshot.
  *
  * A page is treated as a guillotine partition: recursively cut a region along
- * a full-span background gutter. A column (or row) is clear only if every
- * pixel in it matches the page background, so the result is deterministic —
- * no model, no network, no guesswork.
+ * a full-span background gutter. A gutter is a narrow band that is uniform
+ * across the whole region and matches a colour on the image's outer border —
+ * i.e. flat page background, not content. Nothing here learns or guesses, so
+ * the result is deterministic and runs locally.
  */
 
 export interface RgbaImage {
@@ -16,16 +17,20 @@ export interface RgbaImage {
   data: Uint8ClampedArray | Uint8Array;
 }
 
-export const ANALYSIS_MAX_SIDE = 480;
-export const MIN_GUTTER = 2;
+export const ANALYSIS_MAX_SIDE = 640;
+/** Max per-channel spread of one line of pixels for it to count as flat. */
+export const FLAT_TOLERANCE = 8;
+/** Max per-channel distance between a flat band and a border colour. */
+export const BG_TOLERANCE = 4;
+export const BG_BORDER_WIDTH = 2;
+export const BG_BORDER_TOP_COLORS = 2;
+export const BG_BORDER_MIN_SHARE = 0.03;
+export const MIN_GUTTER = 4;
+export const MAX_GUTTER_FRAC = 0.12;
 export const MIN_PANE_FRAC = 0.04;
-export const MIN_PANE_ABS = 6;
+export const MIN_PANE_ABS = 8;
 export const MAX_PANES = 16;
 export const MAX_DEPTH = 8;
-export const BG_TOLERANCE = 8;
-export const BG_BORDER_WIDTH = 2;
-export const BG_TOP_COLORS = 2;
-export const BG_MIN_BORDER_SHARE = 0.03;
 export const ALPHA_BACKGROUND = 32;
 export const MIN_IMAGE_SIDE = 16;
 export const RATIO_MIN = 0.1;
@@ -97,8 +102,23 @@ export interface LayoutTree {
 
 type Rgb = { r: number; g: number; b: number };
 type Bucket = { count: number; r: number; g: number; b: number };
-type Run = { start: number; end: number; length: number };
-type Cut = { orientation: Orientation; run: Run; cut: number; ratio: number };
+
+interface FlatRun {
+  start: number;
+  end: number;
+  length: number;
+  transparent: boolean;
+  r: number;
+  g: number;
+  b: number;
+}
+
+interface Cut {
+  orientation: Orientation;
+  run: FlatRun;
+  cut: number;
+  ratio: number;
+}
 
 /* --------------------------------------------------------- background */
 
@@ -107,117 +127,206 @@ function findBackgroundCandidates(image: RgbaImage): Rgb[] {
   const buckets = new Map<number, Bucket>();
   let opaque = 0;
 
-  const visit = (x: number, y: number) => {
-    const p = (y * width + x) * 4;
-    if (data[p + 3] < ALPHA_BACKGROUND) return;
-    const r = data[p];
-    const g = data[p + 1];
-    const b = data[p + 2];
-    opaque += 1;
-    const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
-    const bucket = buckets.get(key);
-    if (bucket) {
-      bucket.count += 1;
-      bucket.r += r;
-      bucket.g += g;
-      bucket.b += b;
-    } else {
-      buckets.set(key, { count: 1, r, g, b });
-    }
-  };
-
   for (let y = 0; y < height; y += 1) {
     const inBorderRow = y < BG_BORDER_WIDTH || y >= height - BG_BORDER_WIDTH;
     for (let x = 0; x < width; x += 1) {
       if (!inBorderRow && x >= BG_BORDER_WIDTH && x < width - BG_BORDER_WIDTH) continue;
-      visit(x, y);
+      const p = (y * width + x) * 4;
+      if (data[p + 3] < ALPHA_BACKGROUND) continue;
+      const r = data[p];
+      const g = data[p + 1];
+      const b = data[p + 2];
+      opaque += 1;
+      // 6 bits per channel: fine enough to tell #f9fafb from #ffffff.
+      const key = ((r >> 2) << 12) | ((g >> 2) << 6) | (b >> 2);
+      const bucket = buckets.get(key);
+      if (bucket) {
+        bucket.count += 1;
+        bucket.r += r;
+        bucket.g += g;
+        bucket.b += b;
+      } else {
+        buckets.set(key, { count: 1, r, g, b });
+      }
     }
   }
 
   if (opaque === 0) return [];
 
-  const ranked = [...buckets.entries()]
+  return [...buckets.entries()]
     .sort((a, b) => b[1].count - a[1].count || a[0] - b[0])
-    .filter(([, bucket]) => bucket.count >= opaque * BG_MIN_BORDER_SHARE)
-    .slice(0, BG_TOP_COLORS);
-
-  return ranked.map(([, bucket]) => ({
-    r: Math.round(bucket.r / bucket.count),
-    g: Math.round(bucket.g / bucket.count),
-    b: Math.round(bucket.b / bucket.count),
-  }));
+    .filter(([, bucket]) => bucket.count >= opaque * BG_BORDER_MIN_SHARE)
+    .slice(0, BG_BORDER_TOP_COLORS)
+    .map(([, bucket]) => ({
+      r: Math.round(bucket.r / bucket.count),
+      g: Math.round(bucket.g / bucket.count),
+      b: Math.round(bucket.b / bucket.count),
+    }));
 }
 
-function buildClearMask(image: RgbaImage, candidates: Rgb[]): Uint8Array {
-  const { width, height, data } = image;
-  const mask = new Uint8Array(width * height);
-
-  for (let i = 0, p = 0; i < mask.length; i += 1, p += 4) {
-    if (data[p + 3] < ALPHA_BACKGROUND) {
-      mask[i] = 1;
-      continue;
-    }
-    const r = data[p];
-    const g = data[p + 1];
-    const b = data[p + 2];
-    for (const candidate of candidates) {
-      if (
-        Math.abs(r - candidate.r) <= BG_TOLERANCE &&
-        Math.abs(g - candidate.g) <= BG_TOLERANCE &&
-        Math.abs(b - candidate.b) <= BG_TOLERANCE
-      ) {
-        mask[i] = 1;
-        break;
-      }
-    }
-  }
-
-  return mask;
+function isBackgroundRun(run: FlatRun, candidates: Rgb[]): boolean {
+  if (run.transparent) return true;
+  return candidates.some(
+    (candidate) =>
+      Math.abs(run.r - candidate.r) <= BG_TOLERANCE &&
+      Math.abs(run.g - candidate.g) <= BG_TOLERANCE &&
+      Math.abs(run.b - candidate.b) <= BG_TOLERANCE
+  );
 }
 
 /* ------------------------------------------------------------- slicing */
 
-function scanRuns(
-  mask: Uint8Array,
-  imageWidth: number,
-  rect: Rect,
-  orientation: Orientation
-): Run[] {
+interface ActiveRun {
+  start: number;
+  end: number;
+  transparent: boolean;
+  anchorR: number;
+  anchorG: number;
+  anchorB: number;
+  rSum: number;
+  gSum: number;
+  bSum: number;
+  count: number;
+}
+
+/**
+ * Project the region onto one axis and return maximal runs of flat,
+ * same-colour lines. `row` scans columns (vertical cuts), `col` scans rows
+ * (horizontal cuts).
+ */
+function scanFlatRuns(image: RgbaImage, rect: Rect, orientation: Orientation): FlatRun[] {
+  const { width, data } = image;
   const verticalCut = orientation === "row";
   const axisStart = verticalCut ? rect.x : rect.y;
   const axisEnd = verticalCut ? rect.x + rect.w : rect.y + rect.h;
   const crossStart = verticalCut ? rect.y : rect.x;
   const crossEnd = verticalCut ? rect.y + rect.h : rect.x + rect.w;
 
-  const runs: Run[] = [];
-  let runStart = -1;
+  const runs: FlatRun[] = [];
+  let active: ActiveRun | null = null;
+
+  const close = (end: number) => {
+    if (!active) return;
+    runs.push({
+      start: active.start,
+      end,
+      length: end - active.start,
+      transparent: active.transparent,
+      r: active.transparent || active.count === 0 ? 0 : Math.round(active.rSum / active.count),
+      g: active.transparent || active.count === 0 ? 0 : Math.round(active.gSum / active.count),
+      b: active.transparent || active.count === 0 ? 0 : Math.round(active.bSum / active.count),
+    });
+    active = null;
+  };
 
   for (let axis = axisStart; axis < axisEnd; axis += 1) {
-    let clear = true;
+    let opaque = 0;
+    let transparent = 0;
+    let rSum = 0;
+    let gSum = 0;
+    let bSum = 0;
+    let minR = 255;
+    let maxR = 0;
+    let minG = 255;
+    let maxG = 0;
+    let minB = 255;
+    let maxB = 0;
+
     for (let cross = crossStart; cross < crossEnd; cross += 1) {
       const x = verticalCut ? axis : cross;
       const y = verticalCut ? cross : axis;
-      if (!mask[y * imageWidth + x]) {
-        clear = false;
-        break;
+      const p = (y * width + x) * 4;
+      if (data[p + 3] < ALPHA_BACKGROUND) {
+        transparent += 1;
+        continue;
       }
+      opaque += 1;
+      const r = data[p];
+      const g = data[p + 1];
+      const b = data[p + 2];
+      rSum += r;
+      gSum += g;
+      bSum += b;
+      if (r < minR) minR = r;
+      if (r > maxR) maxR = r;
+      if (g < minG) minG = g;
+      if (g > maxG) maxG = g;
+      if (b < minB) minB = b;
+      if (b > maxB) maxB = b;
     }
-    if (clear) {
-      if (runStart < 0) runStart = axis;
-    } else if (runStart >= 0) {
-      runs.push({ start: runStart, end: axis, length: axis - runStart });
-      runStart = -1;
+
+    const isTransparent = opaque === 0;
+    const flat =
+      isTransparent ||
+      (transparent === 0 &&
+        maxR - minR <= FLAT_TOLERANCE &&
+        maxG - minG <= FLAT_TOLERANCE &&
+        maxB - minB <= FLAT_TOLERANCE);
+
+    if (!flat) {
+      close(axis);
+      continue;
+    }
+
+    if (isTransparent) {
+      if (active && active.transparent) {
+        active.end = axis + 1;
+      } else {
+        close(axis);
+        active = {
+          start: axis,
+          end: axis + 1,
+          transparent: true,
+          anchorR: 0,
+          anchorG: 0,
+          anchorB: 0,
+          rSum: 0,
+          gSum: 0,
+          bSum: 0,
+          count: 0,
+        };
+      }
+      continue;
+    }
+
+    const r = Math.round(rSum / opaque);
+    const g = Math.round(gSum / opaque);
+    const b = Math.round(bSum / opaque);
+    const matches =
+      active !== null &&
+      !active.transparent &&
+      Math.abs(r - active.anchorR) <= FLAT_TOLERANCE &&
+      Math.abs(g - active.anchorG) <= FLAT_TOLERANCE &&
+      Math.abs(b - active.anchorB) <= FLAT_TOLERANCE;
+
+    if (matches && active) {
+      active.end = axis + 1;
+      active.rSum += rSum;
+      active.gSum += gSum;
+      active.bSum += bSum;
+      active.count += opaque;
+    } else {
+      close(axis);
+      active = {
+        start: axis,
+        end: axis + 1,
+        transparent: false,
+        anchorR: r,
+        anchorG: g,
+        anchorB: b,
+        rSum,
+        gSum,
+        bSum,
+        count: opaque,
+      };
     }
   }
 
-  if (runStart >= 0) {
-    runs.push({ start: runStart, end: axisEnd, length: axisEnd - runStart });
-  }
-
+  close(axisEnd);
   return runs;
 }
 
-function betterRun(candidate: Run, current: Run, axisStart: number, axisEnd: number): boolean {
+function betterRun(candidate: FlatRun, current: FlatRun, axisStart: number, axisEnd: number): boolean {
   if (candidate.length !== current.length) return candidate.length > current.length;
   const centre = (axisStart + axisEnd) / 2;
   const candidateDistance = Math.abs((candidate.start + candidate.end) / 2 - centre);
@@ -227,8 +336,8 @@ function betterRun(candidate: Run, current: Run, axisStart: number, axisEnd: num
 }
 
 function findBestCut(
-  mask: Uint8Array,
-  imageWidth: number,
+  image: RgbaImage,
+  candidates: Rgb[],
   rect: Rect,
   orientation: Orientation
 ): Cut | null {
@@ -237,13 +346,15 @@ function findBestCut(
   const axisEnd = verticalCut ? rect.x + rect.w : rect.y + rect.h;
   const axisLength = axisEnd - axisStart;
   const minPane = Math.max(MIN_PANE_ABS, Math.round(axisLength * MIN_PANE_FRAC));
+  const maxGutter = Math.max(MIN_GUTTER, Math.round(axisLength * MAX_GUTTER_FRAC));
 
-  let best: Run | null = null;
-  for (const run of scanRuns(mask, imageWidth, rect, orientation)) {
-    if (run.length < MIN_GUTTER) continue;
+  let best: FlatRun | null = null;
+  for (const run of scanFlatRuns(image, rect, orientation)) {
+    if (run.length < MIN_GUTTER || run.length > maxGutter) continue;
     const before = run.start - axisStart;
     const after = axisEnd - run.end;
     if (before < minPane || after < minPane) continue;
+    if (!isBackgroundRun(run, candidates)) continue;
     if (!best || betterRun(run, best, axisStart, axisEnd)) best = run;
   }
 
@@ -268,14 +379,14 @@ function pickCut(vertical: Cut | null, horizontal: Cut | null): Cut | null {
 }
 
 function buildNode(
-  mask: Uint8Array,
-  imageWidth: number,
+  image: RgbaImage,
+  candidates: Rgb[],
   rect: Rect,
   level: number
 ): RecoveredNode {
   if (level < MAX_DEPTH) {
-    const vertical = findBestCut(mask, imageWidth, rect, "row");
-    const horizontal = findBestCut(mask, imageWidth, rect, "col");
+    const vertical = findBestCut(image, candidates, rect, "row");
+    const horizontal = findBestCut(image, candidates, rect, "col");
     const chosen = pickCut(vertical, horizontal);
 
     if (chosen) {
@@ -296,8 +407,8 @@ function buildNode(
         orientation: chosen.orientation,
         ratio: chosen.ratio,
         rect,
-        first: buildNode(mask, imageWidth, firstRect, level + 1),
-        second: buildNode(mask, imageWidth, secondRect, level + 1),
+        first: buildNode(image, candidates, firstRect, level + 1),
+        second: buildNode(image, candidates, secondRect, level + 1),
       };
     }
   }
@@ -428,8 +539,7 @@ export function recoverLayout(image: RgbaImage): RecoveredLayout {
   }
 
   const candidates = findBackgroundCandidates(image);
-  const mask = buildClearMask(image, candidates);
-  const root = buildNode(mask, width, { x: 0, y: 0, w: width, h: height }, 0);
+  const root = buildNode(image, candidates, { x: 0, y: 0, w: width, h: height }, 0);
   const collapsed = collapseToPaneLimit(root);
   return finalize(collapsed.root, width, height, collapsed.hit);
 }
