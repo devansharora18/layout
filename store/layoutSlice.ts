@@ -34,7 +34,7 @@ export function isLeaf(n: NodeModel): n is LeafNode {
   return n.type === "leaf";
 }
 
-const palette = [
+export const PALETTE = [
   "#fafafa",
   "#d4d4d4",
   "#a3a3a3",
@@ -42,9 +42,9 @@ const palette = [
   "#525252",
   "#e5e5e5",
   "#404040",
-];
+] as const;
 function randomColor() {
-  return palette[Math.floor(Math.random() * palette.length)];
+  return PALETTE[Math.floor(Math.random() * PALETTE.length)];
 }
 
 export const LAYOUT_PERSIST_KEY = "layout-state-v1";
@@ -82,7 +82,7 @@ export function readPersistedLayout(): LayoutState | undefined {
  *  make the markup differ between the two renders. Splits still pick at random. */
 function defaultState(): LayoutState {
   return {
-    root: { id: "root", type: "leaf", label: "Div 1", color: palette[0] },
+    root: { id: "root", type: "leaf", label: "Div 1", color: PALETTE[0] },
     selectedLeafId: "root",
     nextOrientation: "row",
     idSeq: 2,
@@ -111,6 +111,11 @@ function findNode(n: NodeModel, id: string): NodeModel | null {
   return null;
 }
 
+function firstLeafId(n: NodeModel): string | null {
+  if (isLeaf(n)) return n.id;
+  return firstLeafId(n.children[0]) ?? firstLeafId(n.children[1]);
+}
+
 const layoutSlice = createSlice({
   name: "layout",
   initialState: defaultState(),
@@ -123,6 +128,20 @@ const layoutSlice = createSlice({
       state.nextOrientation = saved.nextOrientation;
       state.idSeq = saved.idSeq;
       state.splitSeq = saved.splitSeq;
+    },
+    /** Replaces the whole tree with one recovered elsewhere (Unlayout) and
+     *  moves the counters past its nodes so later edits can't collide with
+     *  existing ids. */
+    loadTree(
+      state,
+      action: PayloadAction<{ root: NodeModel; idSeq: number; splitSeq: number }>
+    ) {
+      const { root, idSeq, splitSeq } = action.payload;
+      state.root = root;
+      state.selectedLeafId = firstLeafId(root);
+      state.nextOrientation = "row";
+      state.idSeq = idSeq;
+      state.splitSeq = splitSeq;
     },
     selectLeaf(state, action: PayloadAction<string>) {
       state.selectedLeafId = action.payload;
@@ -319,6 +338,7 @@ const layoutSlice = createSlice({
 
 export const {
   hydrate,
+  loadTree,
   selectLeaf,
   toggleNextOrientation,
   reset,
