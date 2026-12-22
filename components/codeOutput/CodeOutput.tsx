@@ -2,13 +2,13 @@
 
 import { useSelector } from "react-redux";
 import type { RootState } from "@/store";
-import { type NodeModel, isLeaf } from "@/store/layoutSlice";
 import { useState, useRef } from "react";
 import { useToast } from "@/components/ui/Toast";
 import Card, { CardHeader, CardContent, CardTitle } from "@/components/ui/Card";
 import Badge from "@/components/ui/Badge";
 import Button from "@/components/ui/Button";
 import { toJsonSpec, toPrompt } from "@/lib/layoutSpec";
+import { generateHtml, generateJsx } from "@/lib/codegen";
 import { CropMarks } from "@/components/ui/sheet";
 
 /* Monochrome syntax theme: the palette carries one accent, so it is spent on the
@@ -30,74 +30,78 @@ const TABS = [
 
 type TabId = (typeof TABS)[number]["id"];
 
-/** Tabs that render verbatim text — no syntax markup, and copy must not strip them. */
-const PLAIN_TABS: TabId[] = ["json", "prompt"];
+function escapeHtmlText(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function highlightLine(line: string, attr: string): string {
+  if (!line) return "";
+  const tokenRe = new RegExp(`(<\\/?div|${attr}=|"[^"]*"|>)`, "g");
+  let out = "";
+  let last = 0;
+  for (const match of line.matchAll(tokenRe)) {
+    const token = match[0];
+    const index = match.index ?? 0;
+    out += escapeHtmlText(line.slice(last, index));
+    if (token.startsWith('"')) out += highlight.string(escapeHtmlText(token));
+    else if (token === `${attr}=`) out += highlight.attr(escapeHtmlText(token));
+    else out += highlight.tag(escapeHtmlText(token));
+    last = index + token.length;
+  }
+  out += escapeHtmlText(line.slice(last));
+  return out;
+}
+
+function highlightComment(prefix: string, suffix: string) {
+  return (line: string): string => {
+    const start = line.indexOf(prefix);
+    const end = start >= 0 ? line.indexOf(suffix, start) : -1;
+    if (start < 0 || end < 0) return escapeHtmlText(line);
+    return (
+      escapeHtmlText(line.slice(0, start)) +
+      highlight.comment(escapeHtmlText(line.slice(start, end + suffix.length))) +
+      escapeHtmlText(line.slice(end + suffix.length))
+    );
+  };
+}
+
+const highlightJsxComment = highlightComment("{/*", "*/}");
+const highlightHtmlComment = highlightComment("<!--", "-->");
+
+function highlightJsx(code: string): string {
+  return code
+    .split("\n")
+    .map((line) => (line.includes("{/*") ? highlightJsxComment(line) : highlightLine(line, "className")))
+    .join("\n");
+}
+
+function highlightHtml(code: string): string {
+  let inStyle = false;
+  return code
+    .split("\n")
+    .map((line) => {
+      const trimmed = line.trim();
+      if (trimmed === "<style>" || trimmed === "</style>") {
+        inStyle = trimmed === "<style>";
+        return highlight.tag(escapeHtmlText(line));
+      }
+      if (inStyle) return escapeHtmlText(line);
+      if (trimmed.startsWith("<!--")) return highlightHtmlComment(line);
+      return highlightLine(line, "class");
+    })
+    .join("\n");
+}
 
 export default function CodeOutput() {
   const root = useSelector((s: RootState) => s.layout.root);
   const [activeTab, setActiveTab] = useState<TabId>("jsx");
 
-  // Generate JSX + Tailwind code with syntax highlighting
-  const generateJSX = (node: NodeModel, depth = 0): string => {
-    const indent = "  ".repeat(depth);
-
-    if (isLeaf(node)) {
-      return `${indent}${highlight.comment(`{/* ${node.label} */}`)}`;
-    }
-
-    // Split node
-    const split = node;
-    const flexDir = split.orientation === "row" ? "flex-row" : "flex-col";
-    const [size1, size2] = split.sizes;
-    const [child1, child2] = split.children;
-
-    const child1Code = generateJSX(child1, depth + 1);
-    const child2Code = generateJSX(child2, depth + 1);
-
-    // Generate flex classes, omit when value is 1
-    const flexClass1 = size1 === 1 ? "flex" : `flex flex-[${size1.toFixed(3)}]`;
-    const flexClass2 = size2 === 1 ? "flex" : `flex flex-[${size2.toFixed(3)}]`;
-
-    return `${indent}${highlight.tag("&lt;div")} ${highlight.attr("className")}=${highlight.string(`"flex ${flexDir} w-full h-full"`)}${highlight.tag("&gt;")}\n${indent}  ${highlight.tag("&lt;div")} ${highlight.attr("className")}=${highlight.string(`"${flexClass1}"`)}${highlight.tag("&gt;")}\n${child1Code}\n${indent}  ${highlight.tag("&lt;/div&gt;")}\n${indent}  ${highlight.tag("&lt;div")} ${highlight.attr("className")}=${highlight.string(`"${flexClass2}"`)}${highlight.tag("&gt;")}\n${child2Code}\n${indent}  ${highlight.tag("&lt;/div&gt;")}\n${indent}${highlight.tag("&lt;/div&gt;")}`;
-  };
-
-  // Generate HTML + CSS code with syntax highlighting
-  const generateHTML = (node: NodeModel, depth = 0): string => {
-    const indent = "  ".repeat(depth);
-
-    if (isLeaf(node)) {
-      return `${indent}${highlight.comment(`&lt;!-- ${node.label} --&gt;`)}`;
-    }
-
-    // Split node
-    const split = node;
-    const flexDir = split.orientation === "row" ? "row" : "column";
-    const [size1, size2] = split.sizes;
-    const [child1, child2] = split.children;
-
-    const child1Code = generateHTML(child1, depth + 1);
-    const child2Code = generateHTML(child2, depth + 1);
-
-    // Generate flex styles, omit when value is 1
-    const flexStyle1 = size1 === 1 ? "display: flex;" : `display: flex; flex: ${size1.toFixed(3)};`;
-    const flexStyle2 = size2 === 1 ? "display: flex;" : `display: flex; flex: ${size2.toFixed(3)};`;
-
-    return `${indent}${highlight.tag("&lt;div")} ${highlight.attr("style")}=${highlight.string(`"display: flex; flex-direction: ${flexDir}; width: 100%; height: 100%;"`)}${highlight.tag("&gt;")}
-${indent}  ${highlight.tag("&lt;div")} ${highlight.attr("style")}=${highlight.string(`"${flexStyle1}"`)}${highlight.tag("&gt;")}
-${child1Code}
-${indent}  ${highlight.tag("&lt;/div&gt;")}
-${indent}  ${highlight.tag("&lt;div")} ${highlight.attr("style")}=${highlight.string(`"${flexStyle2}"`)}${highlight.tag("&gt;")}
-${child2Code}
-${indent}  ${highlight.tag("&lt;/div&gt;")}
-${indent}${highlight.tag("&lt;/div&gt;")}`;
-  };
-
-  const jsxCode = generateJSX(root);
-  const htmlCode = generateHTML(root);
+  const jsxCode = generateJsx(root);
+  const htmlCode = generateHtml(root);
 
   /* The same serialisers the landing page uses, so the prompt and the spec the
      tool hands out can never drift from the tree it is showing. */
-  const output =
+  const plainOutput =
     activeTab === "jsx"
       ? jsxCode
       : activeTab === "html"
@@ -105,7 +109,13 @@ ${indent}${highlight.tag("&lt;/div&gt;")}`;
         : activeTab === "json"
           ? toJsonSpec(root)
           : toPrompt(root);
-  const isPlain = PLAIN_TABS.includes(activeTab);
+  const renderedOutput =
+    activeTab === "jsx"
+      ? highlightJsx(jsxCode)
+      : activeTab === "html"
+        ? highlightHtml(htmlCode)
+        : plainOutput;
+  const isHighlighted = activeTab === "jsx" || activeTab === "html";
   const activeTabMeta = TABS.find((tab) => tab.id === activeTab) ?? TABS[0];
 
   const { push } = useToast();
@@ -113,19 +123,13 @@ ${indent}${highlight.tag("&lt;/div&gt;")}`;
   const timerRef = useRef<number | null>(null);
 
   const copyToClipboard = () => {
-    // The highlighted tabs carry HTML markup that has to be stripped. The plain
-    // tabs are verbatim and must be copied as-is — a prompt contains "<ratio>",
-    // which the tag-stripping regex would happily delete.
-    const text = isPlain
-      ? output
-      : output.replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
-    navigator.clipboard.writeText(text).then(() => {
+    navigator.clipboard.writeText(plainOutput).then(() => {
       setCopied(true);
-      push({ 
-        title: "Copied to clipboard", 
-        description: `${activeTabMeta.label} copied`, 
-        variant: "success", 
-        duration: 2000 
+      push({
+        title: "Copied to clipboard",
+        description: `${activeTabMeta.label} copied`,
+        variant: "success",
+        duration: 2000,
       });
       if (timerRef.current) window.clearTimeout(timerRef.current);
       timerRef.current = window.setTimeout(() => setCopied(false), 2000);
@@ -160,10 +164,20 @@ ${indent}${highlight.tag("&lt;/div&gt;")}`;
                 return (
                   <button
                     key={tab.id}
+                    id={`export-tab-${tab.id}`}
                     role="tab"
                     type="button"
                     aria-selected={selected}
                     tabIndex={selected ? 0 : -1}
+                    onKeyDown={(event) => {
+                      if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+                      event.preventDefault();
+                      const index = TABS.findIndex((item) => item.id === activeTab);
+                      const step = event.key === "ArrowRight" ? 1 : TABS.length - 1;
+                      const next = TABS[(index + step) % TABS.length];
+                      setActiveTab(next.id);
+                      document.getElementById(`export-tab-${next.id}`)?.focus();
+                    }}
                     className={`relative border-b-2 pb-0.5 font-mono text-[11px] uppercase tracking-[0.14em] transition-colors duration-150 ${
                       selected
                         ? "border-signal text-ink"
@@ -215,10 +229,10 @@ ${indent}${highlight.tag("&lt;/div&gt;")}`;
             </div>
 
             <pre className="custom-scrollbar max-h-96 overflow-x-auto overflow-y-auto p-4 font-mono text-[12px] leading-[1.7] text-mute">
-              {isPlain ? (
-                <code>{output}</code>
+              {isHighlighted ? (
+                <code dangerouslySetInnerHTML={{ __html: renderedOutput }} />
               ) : (
-                <code className="language-jsx" dangerouslySetInnerHTML={{ __html: output }} />
+                <code>{plainOutput}</code>
               )}
             </pre>
           </div>
