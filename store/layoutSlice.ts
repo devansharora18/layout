@@ -1,6 +1,27 @@
 import { createSlice, PayloadAction } from "@reduxjs/toolkit";
+import {
+  effectiveOrientation,
+  isLeafHidden,
+  leavesInOrder,
+  previousBreakpoint,
+} from "@/lib/responsive";
 
 export type Orientation = "row" | "col";
+
+export type BreakpointId = "base" | "sm" | "md" | "lg";
+export type OverrideBreakpoint = Exclude<BreakpointId, "base">;
+
+export type SplitOverride = {
+  orientation?: Orientation;
+  sizes?: [number, number];
+};
+
+export type LeafOverride = {
+  hidden?: boolean;
+};
+
+export type SplitResponsive = Partial<Record<OverrideBreakpoint, SplitOverride>>;
+export type LeafResponsive = Partial<Record<OverrideBreakpoint, LeafOverride>>;
 
 export type LeafNode = {
   id: string;
@@ -8,6 +29,9 @@ export type LeafNode = {
   label: string;
   /** Optional prose: what this pane is for. Travels into the spec and prompt. */
   description?: string;
+  /** Base visibility; breakpoint overrides can show/hide it later. */
+  hidden?: boolean;
+  responsive?: LeafResponsive;
   color: string;
 };
 
@@ -16,6 +40,7 @@ export type SplitNode = {
   type: "split";
   orientation: Orientation;
   sizes: [number, number];
+  responsive?: SplitResponsive;
   children: [NodeModel, NodeModel];
 };
 
@@ -114,6 +139,50 @@ function findNode(n: NodeModel, id: string): NodeModel | null {
 function firstLeafId(n: NodeModel): string | null {
   if (isLeaf(n)) return n.id;
   return firstLeafId(n.children[0]) ?? firstLeafId(n.children[1]);
+}
+
+const RATIO_MIN = 0.1;
+const RATIO_MAX = 0.9;
+
+function clampPair(sizes: [number, number]): [number, number] {
+  const clamping = (value: number) =>
+    Math.round(Math.min(RATIO_MAX, Math.max(RATIO_MIN, value)) * 1e6) / 1e6;
+  const first = clamping(sizes[0]);
+  return [first, clamping(1 - first)];
+}
+
+function withoutSplitResponsive(n: SplitNode, responsive: SplitResponsive | undefined): SplitNode {
+  const copy: SplitNode = { ...n };
+  if (responsive) copy.responsive = responsive;
+  else delete copy.responsive;
+  return copy;
+}
+
+function withoutLeafResponsive(n: LeafNode, responsive: LeafResponsive | undefined): LeafNode {
+  const copy: LeafNode = { ...n };
+  if (responsive) copy.responsive = responsive;
+  else delete copy.responsive;
+  return copy;
+}
+
+function removeSplitOverride(
+  responsive: SplitResponsive | undefined,
+  breakpoint: OverrideBreakpoint
+): SplitResponsive | undefined {
+  if (!responsive || !responsive[breakpoint]) return responsive;
+  const next: SplitResponsive = { ...responsive };
+  delete next[breakpoint];
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
+function removeLeafOverride(
+  responsive: LeafResponsive | undefined,
+  breakpoint: OverrideBreakpoint
+): LeafResponsive | undefined {
+  if (!responsive || !responsive[breakpoint]) return responsive;
+  const next: LeafResponsive = { ...responsive };
+  delete next[breakpoint];
+  return Object.keys(next).length > 0 ? next : undefined;
 }
 
 const layoutSlice = createSlice({
@@ -218,14 +287,127 @@ const layoutSlice = createSlice({
     },
     setSplitSizes(
       state,
-      action: PayloadAction<{ splitId: string; sizes: [number, number] }>
+      action: PayloadAction<{
+        splitId: string;
+        sizes: [number, number];
+        breakpoint?: BreakpointId;
+      }>
     ) {
-      const { splitId, sizes } = action.payload;
-      state.root = updateNode(state.root, splitId, (n) => (isSplit(n) ? { ...n, sizes } : n));
+      const { splitId, sizes, breakpoint = "base" } = action.payload;
+      const nextSizes = clampPair(sizes);
+      state.root = updateNode(state.root, splitId, (n) => {
+        if (!isSplit(n)) return n;
+        if (breakpoint === "base") return { ...n, sizes: nextSizes };
+        const responsive: SplitResponsive = {
+          ...n.responsive,
+          [breakpoint]: { ...n.responsive?.[breakpoint], sizes: nextSizes },
+        };
+        return withoutSplitResponsive(n, responsive);
+      });
     },
-    resetSplit(state, action: PayloadAction<{ splitId: string }>) {
-      const { splitId } = action.payload;
-      state.root = updateNode(state.root, splitId, (n) => (isSplit(n) ? { ...n, sizes: [0.5, 0.5] } : n));
+    resetSplit(
+      state,
+      action: PayloadAction<{ splitId: string; breakpoint?: BreakpointId }>
+    ) {
+      const { splitId, breakpoint = "base" } = action.payload;
+      state.root = updateNode(state.root, splitId, (n) => {
+        if (!isSplit(n)) return n;
+        if (breakpoint === "base") return { ...n, sizes: [0.5, 0.5] };
+        const entry = n.responsive?.[breakpoint];
+        if (!entry || entry.sizes === undefined) return n;
+        const nextEntry: SplitOverride = { ...entry };
+        delete nextEntry.sizes;
+        let nextResponsive: SplitResponsive | undefined = { ...n.responsive };
+        if (nextEntry.orientation !== undefined) nextResponsive[breakpoint] = nextEntry;
+        else nextResponsive = removeSplitOverride(nextResponsive, breakpoint);
+        return withoutSplitResponsive(n, nextResponsive);
+      });
+    },
+    flipSplit(
+      state,
+      action: PayloadAction<{ splitId: string; breakpoint: BreakpointId }>
+    ) {
+      const { splitId, breakpoint } = action.payload;
+      state.root = updateNode(state.root, splitId, (n) => {
+        if (!isSplit(n)) return n;
+        const target: Orientation =
+          effectiveOrientation(n, breakpoint) === "row" ? "col" : "row";
+
+        if (breakpoint === "base") return { ...n, orientation: target };
+
+        const previous = previousBreakpoint(breakpoint);
+        const inherited = previous ? effectiveOrientation(n, previous) : n.orientation;
+        const nextEntry: SplitOverride = { ...n.responsive?.[breakpoint] };
+        if (target === inherited) delete nextEntry.orientation;
+        else nextEntry.orientation = target;
+
+        let nextResponsive: SplitResponsive | undefined = { ...n.responsive };
+        if (nextEntry.orientation !== undefined || nextEntry.sizes !== undefined) {
+          nextResponsive[breakpoint] = nextEntry;
+        } else {
+          nextResponsive = removeSplitOverride(nextResponsive, breakpoint);
+        }
+        return withoutSplitResponsive(n, nextResponsive);
+      });
+    },
+    toggleLeafHidden(
+      state,
+      action: PayloadAction<{ leafId: string; breakpoint: BreakpointId }>
+    ) {
+      const { leafId, breakpoint } = action.payload;
+      const leaf = findNode(state.root, leafId);
+      if (!leaf || !isLeaf(leaf)) return;
+
+      const nextHidden = !isLeafHidden(leaf, breakpoint);
+      if (nextHidden) {
+        const visible = leavesInOrder(state.root).filter(
+          (item) => !isLeafHidden(item, breakpoint)
+        ).length;
+        if (visible <= 1) return;
+      }
+
+      state.root = updateNode(state.root, leafId, (n) => {
+        if (!isLeaf(n)) return n;
+
+        if (breakpoint === "base") {
+          const copy: LeafNode = { ...n };
+          if (nextHidden) copy.hidden = true;
+          else delete copy.hidden;
+          return copy;
+        }
+
+        const previous = previousBreakpoint(breakpoint);
+        const inherited = previous ? isLeafHidden(n, previous) : n.hidden === true;
+        const nextEntry: LeafOverride = { ...n.responsive?.[breakpoint] };
+        if (nextHidden === inherited) delete nextEntry.hidden;
+        else nextEntry.hidden = nextHidden;
+
+        let nextResponsive: LeafResponsive | undefined = { ...n.responsive };
+        if (nextEntry.hidden !== undefined) nextResponsive[breakpoint] = nextEntry;
+        else nextResponsive = removeLeafOverride(nextResponsive, breakpoint);
+        return withoutLeafResponsive(n, nextResponsive);
+      });
+    },
+    clearOverrides(
+      state,
+      action: PayloadAction<{ breakpoint: OverrideBreakpoint }>
+    ) {
+      const { breakpoint } = action.payload;
+      const strip = (node: NodeModel): NodeModel => {
+        if (node.type === "leaf") {
+          const responsive = removeLeafOverride(node.responsive, breakpoint);
+          return withoutLeafResponsive(node, responsive);
+        }
+        const responsive = removeSplitOverride(node.responsive, breakpoint);
+        return withoutSplitResponsive(
+          {
+            ...node,
+            children: [strip(node.children[0]), strip(node.children[1])],
+          },
+          responsive
+        );
+      };
+      state.root = strip(state.root);
     },
     rearrangeLeaves(state, action: PayloadAction<{ a: string; b: string }>) {
       const { a, b } = action.payload;
@@ -365,6 +547,9 @@ export const {
   splitLeafInDirection,
   setSplitSizes,
   resetSplit,
+  flipSplit,
+  toggleLeafHidden,
+  clearOverrides,
   rearrangeLeaves,
   renameLeaf,
   describeLeaf,
