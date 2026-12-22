@@ -6,6 +6,8 @@ export type LeafNode = {
   id: string;
   type: "leaf";
   label: string;
+  /** Optional prose: what this pane is for. Travels into the spec and prompt. */
+  description?: string;
   color: string;
 };
 
@@ -233,12 +235,31 @@ const layoutSlice = createSlice({
       if (!na || !nb || !isLeaf(na) || !isLeaf(nb)) return;
       const tLabel = na.label;
       const tColor = na.color;
-      state.root = updateNode(state.root, a, (n) => (isLeaf(n) ? { ...n, label: nb.label, color: nb.color } : n));
-      state.root = updateNode(state.root, b, (n) => (isLeaf(n) ? { ...n, label: tLabel, color: tColor } : n));
+      state.root = updateNode(state.root, a, (n) =>
+        isLeaf(n)
+          ? { ...n, label: nb.label, description: nb.description, color: nb.color }
+          : n
+      );
+      state.root = updateNode(state.root, b, (n) =>
+        isLeaf(n)
+          ? { ...n, label: tLabel, description: na.description, color: tColor }
+          : n
+      );
     },
     renameLeaf(state, action: PayloadAction<{ leafId: string; newLabel: string }>) {
       const { leafId, newLabel } = action.payload;
       state.root = updateNode(state.root, leafId, (n) => (isLeaf(n) ? { ...n, label: newLabel } : n));
+    },
+    describeLeaf(state, action: PayloadAction<{ leafId: string; description: string }>) {
+      const { leafId, description } = action.payload;
+      const trimmed = description.trim();
+      state.root = updateNode(state.root, leafId, (n) => {
+        if (!isLeaf(n)) return n;
+        if (!trimmed) {
+          return { id: n.id, type: n.type, label: n.label, color: n.color };
+        }
+        return { ...n, description: trimmed };
+      });
     },
     removeLeaf(state, action: PayloadAction<{ leafId: string }>) {
       const { leafId } = action.payload;
@@ -346,6 +367,7 @@ export const {
   resetSplit,
   rearrangeLeaves,
   renameLeaf,
+  describeLeaf,
   removeLeaf,
   moveLeafToSplit,
 } = layoutSlice.actions;
