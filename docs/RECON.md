@@ -91,3 +91,57 @@ prompt formats.
   a project dependency).
 - **Design.** New page reuses the house "drafting sheet" ink material of
   `/home` as a sibling page (allowed repeat), not a new marketing theme.
+
+---
+
+# Recon — responsive breakpoints (current task)
+
+## What exists now
+
+- One layout tree (`NodeModel`): `LeafNode` (id, label, optional description,
+  colour) and `SplitNode` (`orientation` row/col, `sizes: [a, b]`, children).
+  `lib/layoutSpec.ts` owns serialisation (`toSpec`/`toJsonSpec`), prompt/schema
+  docs, `fromSpec` parsing and PRESETS; `store/layoutSlice.ts` owns edits and
+  persistence; `components/canvas/*` renders/edits; `components/codeOutput`
+  generates JSX + Tailwind (highlighted HTML string) and HTML + CSS (inline
+  styles) plus JSON/prompt tabs.
+- No breakpoint awareness anywhere: ratios and orientation are global; hides
+  do not exist; generated CSS has no media queries.
+- 35 Vitest tests pass; lint, tsc, production build clean (build requires the
+  dev server to be stopped first — both write `.next`).
+- Landing page demos use `PRESETS` + `layoutSpec` + `miniTree`; Unlayout loads
+  recovered trees through `loadTree` and reuses Canvas/CodeOutput.
+
+## What this task touches
+
+- `store/layoutSlice.ts`: new breakpoint types on nodes, optional `hidden` on
+  leaves, responsive-aware size/reset actions, flip direction, toggle pane
+  visibility, clear overrides for a breakpoint.
+- New `lib/responsive.ts`: breakpoint metadata + cascade/effective-value helpers.
+- `lib/layoutSpec.ts`: `responsive` in JSON spec on leaves/splits, bidirectional
+  conversion, prompt rules + schema docs.
+- New `lib/codegen.ts`: pure JSX + Tailwind and HTML + CSS generators with
+  responsive prefixes / media queries; unit-testable without React.
+- `components/codeOutput/CodeOutput.tsx`: use pure generators, keep syntax
+  highlighting + copy.
+- `components/canvas/*`: breakpoint tab bar (Base 390 / sm 640 / md 768 /
+  lg 1024), pane visibility strip, effective geometry at the active breakpoint,
+  flip-direction handle on gutters, per-breakpoint edits.
+- Tests, landing capability copy, README, docs.
+
+## Risks and assumptions
+
+- Single stable DOM tree; topology edits (split/delete) stay global, overrides
+  cover direction, ratios and leaf visibility. Chosen over separate trees per
+  breakpoint (which would duplicate markup and fragment editing).
+- Mobile-first cascade: base → sm 640 → md 768 → lg 1024; an override applies
+  from that width up until a larger breakpoint overrides it.
+- Hidden leaves collapse visually: a subtree with every leaf hidden is hidden
+  as a whole so the visible sibling fills the row/column (CSS flex-grow fills
+  when a slot is `display:none`; Canvas redistributes the same way).
+- HTML + CSS output changes from inline styles to generated class names + a
+  `<style>` block (needed for media queries); JSX + Tailwind stays one tree
+  with responsive prefixes.
+- Old saved layouts lack the new optional fields and must keep hydrating.
+- Reload/parse: `fromSpec` must round-trip responsive overrides and reject
+  malformed ones with clear errors.
